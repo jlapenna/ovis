@@ -18,11 +18,25 @@ export interface JobProcess { pid: number; name: string; argv: string[] }
 const JOB_MAX = 256;
 
 /** A Linux process's parent, group and command name from /proc/<pid>/stat; the name may hold spaces and parentheses. */
-async function linuxStat(pid: number): Promise<{ parent: number; group: number; name: string }> {
+async function linuxStat(pid: number): Promise<{ parent: number; group: number; foregroundGroup: number; name: string }> {
   const text = await readFile(`/proc/${pid}/stat`, "utf8");
   const close = text.lastIndexOf(") ");
   const fields = text.slice(close + 2).split(" ");
-  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]) };
+  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]), foregroundGroup: Number(fields[5]) };
+}
+
+/** The terminal's own process can be its foreground job without a separate foreground child. */
+export async function linuxForegroundProcess(pid: number | undefined): Promise<JobProcess | null> {
+  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0) return null;
+  try {
+    const { group, foregroundGroup, name } = await linuxStat(pid);
+    if (group !== pid || foregroundGroup !== group) return null;
+    const argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+    if (argv.at(-1) === "") argv.pop();
+    return argv.length > 0 ? { pid, name, argv } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** The children of every thread of a Linux process (/proc/<pid>/task/<tid>/children). */

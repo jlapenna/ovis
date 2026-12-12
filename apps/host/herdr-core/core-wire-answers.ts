@@ -3,7 +3,7 @@ import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, isAbsolute, relative, sep } from "node:path";
 import { descendantProcesses, windowsProcessTable } from "../platform/windows-processes.ts";
-import { jobProcessesBelow } from "../platform/foreground-job.ts";
+import { jobProcessesBelow, linuxForegroundProcess } from "../platform/foreground-job.ts";
 import { PAINT_END } from "./attach-session.ts";
 import { type HcConnection, HcError, HcReplyError } from "../../../packages/hc/connection.ts";
 import { foreignLayout, OVIS_LAYOUT_DOC, type PaneDirection } from "../../../packages/hc/layout-doc.ts";
@@ -436,8 +436,11 @@ export function createAnswers(hc: HcConnection, firstTurn: FirstTurn, forgetTurn
       if (options.otherMachine) return { type: "pane_process_info", process_info: { pane_id: paneId, shell_pid: null, foreground_process_group_id: null, foreground_processes: [] } };
       const found = await terminal(paneId);
       // a template's program runs below the shell hc names in front: read the rest of that job (#4052)
-      const job = runsCommandString(found.foreground) ? await jobProcessesBelow(found.foreground.pid) : null;
-      return { type: "pane_process_info", process_info: processInfoOf(found, job) };
+      const foreground = found.foreground ?? (platform === "linux" && found.state === "live"
+        ? await linuxForegroundProcess(found.pid)
+        : null);
+      const job = runsCommandString(foreground) ? await jobProcessesBelow(foreground.pid) : null;
+      return { type: "pane_process_info", process_info: processInfoOf({ ...found, foreground }, job) };
     },
     async "pane.read"(params) {
       const paneId = paneIdOf(params);
