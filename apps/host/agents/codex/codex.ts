@@ -500,7 +500,7 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
 /** Codex's configured thread-id status item can confirm an explicit resume. */
 export function resumedThreadInStatus(screen: string, thread: string): boolean {
   const footer = screen.trimEnd().split(/\r?\n/).slice(-12);
-  const status = footer.findLastIndex((line) => /^\s+[0-9a-f-]{36} · (?:GPT|gpt)-\S+/.test(line));
+  const status = footer.map((line) => /^\s+[0-9a-f-]{36} · (?:GPT|gpt)-\S+/.test(line)).lastIndexOf(true);
   return status > 0
     && footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))
     && footer[status]?.trimStart().startsWith(`${thread} · `) === true

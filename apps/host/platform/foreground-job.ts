@@ -26,8 +26,8 @@ async function linuxStat(pid: number): Promise<{ parent: number; group: number; 
 }
 
 /** The terminal's own process can be its foreground job without a separate foreground child. */
-export async function linuxForegroundProcess(pid: number | undefined): Promise<JobProcess | null> {
-  if (pid === undefined || !Number.isSafeInteger(pid) || pid <= 0) return null;
+export async function linuxForegroundProcess(pid: number | null | undefined): Promise<JobProcess | null> {
+  if (pid == null || !Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
     const { group, foregroundGroup, name } = await linuxStat(pid);
     if (group !== pid || foregroundGroup !== group) return null;
