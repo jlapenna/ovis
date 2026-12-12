@@ -498,13 +498,13 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
 }
 
 /** Codex's configured thread-id status item can confirm an explicit resume. */
-export function resumedThreadInStatus(screen: string, thread: string): boolean {
+export function threadInStatus(screen: string): string | null {
   const footer = screen.trimEnd().split(/\r?\n/).slice(-12);
   const status = footer.map((line) => /^\s+[0-9a-f-]{36} · (?:GPT|gpt)-\S+/.test(line)).lastIndexOf(true);
-  return status > 0
-    && footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))
-    && footer[status]?.trimStart().startsWith(`${thread} · `) === true
-    && footer.slice(status + 1).some((line) => /^\s*← for agents(?: |$)/.test(line));
+  if (status <= 0 || !footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))
+    || !footer.slice(status + 1).some((line) => /^\s*← for agents(?: |$)/.test(line))) return null;
+  const thread = footer[status]?.trimStart().split(" · ")[0];
+  return thread !== undefined && UUID.test(thread) ? thread : null;
 }
 
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
@@ -1293,12 +1293,6 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     boundHere = undefined;
     boundNewer = [];
   }
-  if (resumedPath !== null && resumed !== null && codexProcesses.length === 1 && !agent.unlabelled
-    && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) {
-    const visible = await paneRead({ paneId, source: "visible", lines: 12, stripAnsi: true }).catch(() => null);
-    if (visible !== null && resumedThreadInStatus(visible.text, resumed)
-      && (await codexProcessesOf(paneId)).key === processes) return { path: resumedPath, how: "inferred" };
-  }
   const screen = paths.length ? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }) : null;
   const candidates = paths.flatMap((path) => {
     try { return [{ path, text: codexHistoryTail(path, 1024 * 1024, home) }]; } catch { return []; }
@@ -1393,7 +1387,16 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   if (resumed === null && reported !== null && !agent.nestedTerminal && !agent.unlabelled
     && await freshReportedThread(paneId, cwd, home, reported, codexProcesses, panes)) return { path: reported, how: "inferred" };
   if (resumed !== null) {
-    if (resumedPath === null || resumedNewer.length > 0) return null;
+    if (resumedPath === null) return null;
+    if (codexProcesses.length === 1 && !agent.unlabelled && local) {
+      // The same Codex process can switch threads. Check its identity before
+      // reading the current footer, and let a different thread veto the launch ID.
+      if ((await codexProcessesOf(paneId)).key !== processes) return null;
+      const visible = await paneRead({ paneId, source: "visible", lines: 12, stripAnsi: true }).catch(() => null);
+      const thread = visible === null ? null : threadInStatus(visible.text);
+      if (thread !== null) return thread === resumed ? { path: resumedPath, how: "inferred" } : null;
+    }
+    if (resumedNewer.length > 0) return null;
     // A verified launch ID is still useful before any answer is visible (including terminals
     // with tool output only). A visible answer that fits no candidate is not launch evidence.
     if ((!screenHasAnswer && onlyPlausible(resumedPath)) || withoutAnswer(resumedPath) || visibleMatch(resumedPath)) return { path: resumedPath, how: "inferred" };
