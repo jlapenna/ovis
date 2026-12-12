@@ -18,22 +18,27 @@ export interface JobProcess { pid: number; name: string; argv: string[] }
 const JOB_MAX = 256;
 
 /** A Linux process's parent, group and command name from /proc/<pid>/stat; the name may hold spaces and parentheses. */
-async function linuxStat(pid: number): Promise<{ parent: number; group: number; foregroundGroup: number; name: string }> {
+async function linuxStat(pid: number): Promise<{ parent: number; group: number; session: number; tty: number; foregroundGroup: number; name: string }> {
   const text = await readFile(`/proc/${pid}/stat`, "utf8");
   const close = text.lastIndexOf(") ");
   const fields = text.slice(close + 2).split(" ");
-  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]), foregroundGroup: Number(fields[5]) };
+  return { name: text.slice(text.indexOf("(") + 1, close), parent: Number(fields[1]), group: Number(fields[2]), session: Number(fields[3]), tty: Number(fields[4]), foregroundGroup: Number(fields[5]) };
 }
 
-/** The terminal's own process can be its foreground job without a separate foreground child. */
+/** Read the foreground group leader when the core omitted the terminal's foreground record. */
 export async function linuxForegroundProcess(pid: number | null | undefined): Promise<JobProcess | null> {
   if (pid == null || !Number.isSafeInteger(pid) || pid <= 0) return null;
   try {
-    const { group, foregroundGroup, name } = await linuxStat(pid);
-    if (group !== pid || foregroundGroup !== group) return null;
-    const argv = (await readFile(`/proc/${pid}/cmdline`, "utf8")).split("\0");
+    const terminal = await linuxStat(pid);
+    const foreground = terminal.foregroundGroup;
+    if (foreground <= 0 || terminal.tty === 0) return null;
+    const leader = foreground === pid ? terminal : await linuxStat(foreground);
+    if (leader.group !== foreground || leader.session !== terminal.session || leader.tty !== terminal.tty
+      || (foreground !== pid && leader.parent !== pid)) return null;
+    const argv = (await readFile(`/proc/${foreground}/cmdline`, "utf8")).split("\0");
     if (argv.at(-1) === "") argv.pop();
-    return argv.length > 0 ? { pid, name, argv } : null;
+    if ((await linuxStat(pid)).foregroundGroup !== foreground) return null;
+    return argv.length > 0 ? { pid: foreground, name: leader.name, argv } : null;
   } catch {
     return null;
   }
