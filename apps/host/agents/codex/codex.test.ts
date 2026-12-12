@@ -1916,6 +1916,8 @@ it("confirms the resumed Codex thread only in its current status footer", () => 
   const other = "01a26b56-0c6f-7ab0-aa7a-9cdd2249b15e";
   const footer = (id: string) => `› Ask Codex to do anything\n\n  ${id} · GPT-6.2-Sol low · Context 87% left\n  ← for agents · ? for shortcuts`;
   expect(threadInStatus(footer(thread))).toBe(thread);
+  expect(threadInStatus(`${footer(thread)}\nNew content below the footer`)).toBeNull();
+  expect(threadInStatus(footer(thread).replace(" · Context", "\n  medium · Context"))).toBe(thread);
   expect(threadInStatus(`${footer(thread)}\n\n${footer(other)}`)).toBe(other);
   expect(threadInStatus(`An answer mentioned ${thread}\n› Ask Codex to do anything`)).toBeNull();
 });

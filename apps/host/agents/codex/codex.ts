@@ -500,9 +500,10 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
 /** Codex's configured thread-id status item can confirm an explicit resume. */
 export function threadInStatus(screen: string): string | null {
   const footer = screen.trimEnd().split(/\r?\n/).slice(-12);
+  if (!/^\s*← for agents(?: |$)/.test(footer.at(-1) ?? "")) return null;
   const status = footer.map((line) => /^\s+[0-9a-f-]{36} · (?:GPT|gpt)-\S+/.test(line)).lastIndexOf(true);
-  if (status <= 0 || !footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))
-    || !footer.slice(status + 1).some((line) => /^\s*← for agents(?: |$)/.test(line))) return null;
+  if (status <= 0 || status < footer.length - 4
+    || !footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))) return null;
   const thread = footer[status]?.trimStart().split(" · ")[0];
   return thread !== undefined && UUID.test(thread) ? thread : null;
 }
@@ -1386,20 +1387,24 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
   }
   if (resumed === null && reported !== null && !agent.nestedTerminal && !agent.unlabelled
     && await freshReportedThread(paneId, cwd, home, reported, codexProcesses, panes)) return { path: reported, how: "inferred" };
+  const canReadStatus = codexProcesses.length === 1 && !agent.unlabelled && local;
+  let launchThreadRejected = false;
   if (resumed !== null) {
     if (resumedPath === null) return null;
-    if (codexProcesses.length === 1 && !agent.unlabelled && local) {
-      // The same Codex process can switch threads. Check its identity before
-      // reading the current footer, and let a different thread veto the launch ID.
+    if (canReadStatus) {
+      // The same Codex process can switch threads, so read its current footer last.
       if ((await codexProcessesOf(paneId)).key !== processes) return null;
       const visible = await paneRead({ paneId, source: "visible", lines: 12, stripAnsi: true }).catch(() => null);
       const thread = visible === null ? null : threadInStatus(visible.text);
-      if (thread !== null) return thread === resumed ? { path: resumedPath, how: "inferred" } : null;
+      if (thread === resumed) return { path: resumedPath, how: "inferred" };
+      launchThreadRejected = thread !== null;
     }
-    if (resumedNewer.length > 0) return null;
-    // A verified launch ID is still useful before any answer is visible (including terminals
-    // with tool output only). A visible answer that fits no candidate is not launch evidence.
-    if ((!screenHasAnswer && onlyPlausible(resumedPath)) || withoutAnswer(resumedPath) || visibleMatch(resumedPath)) return { path: resumedPath, how: "inferred" };
+    // A verified launch ID is still useful before any answer is visible. If its
+    // footer rejects it, keep looking for independent evidence of another thread.
+    if (!launchThreadRejected && resumedNewer.length > 0) return null;
+    if (!launchThreadRejected && ((!screenHasAnswer && onlyPlausible(resumedPath)) || withoutAnswer(resumedPath) || visibleMatch(resumedPath))) {
+      return { path: resumedPath, how: "inferred" };
+    }
   }
   if (agent.nestedTerminal || agent.unlabelled) return null;
   const short = screen === null ? null : await (async () => {
@@ -1413,10 +1418,30 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     if (boundHere !== undefined || resumed !== null || titledElsewhere !== null) return null;
     return shortThreadFromProcess(paneId, cwd, home, screen.text, codexProcesses, panes);
   })();
-  if (short !== null) return { path: short, how: "inferred" };
+  if (short !== null && (!launchThreadRejected || short !== resumedPath)) return { path: short, how: "inferred" };
   // Not for a TUI of an app server elsewhere (--remote), which has
   // its conversation loaded there, nor for one holding rollouts open itself.
   if (!local) return null;
   const loadedFound = await loadedConversation((screen ?? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true })).text, paths, home);
-  return loadedFound === null ? null : { path: loadedFound, how: "inferred" };
+  if (loadedFound !== null && (!launchThreadRejected || loadedFound !== resumedPath)) return { path: loadedFound, how: "inferred" };
+  // Chat may be looking at a freshly started thread or one from another cwd.
+  // Use its current footer only after the usual independent matching has failed.
+  if (proofs === undefined || !canReadStatus || (await codexProcessesOf(paneId)).key !== processes) return null;
+  const visible = await paneRead({ paneId, source: "visible", lines: 12, stripAnsi: true }).catch(() => null);
+  const thread = visible === null ? null : threadInStatus(visible.text);
+  if (thread === null) return null;
+  try {
+    const store = openCodexStore(home);
+    try {
+      const row = store.db.query<{ rollout_path: string }, [string]>(
+        "SELECT rollout_path FROM threads WHERE id = ? AND archived = 0",
+      ).get(thread);
+      const path = row === null ? null : codexRolloutPath(row.rollout_path, home);
+      store.settled();
+      return path !== null && rolloutThread(path) === thread ? { path, how: "inferred" } : null;
+    } finally { store.db.close(); }
+  } catch (error) {
+    if (error instanceof ConversationReadPending) throw error;
+    return null;
+  }
 }
