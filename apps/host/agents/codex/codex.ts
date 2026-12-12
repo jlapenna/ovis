@@ -497,6 +497,16 @@ export async function codexFreshSession(paneId: string, cwds: readonly string[],
   return `unwritten:codex:${paneId}:${key}`;
 }
 
+/** Codex's configured thread-id status item can confirm an explicit resume. */
+export function resumedThreadInStatus(screen: string, thread: string): boolean {
+  const footer = screen.trimEnd().split(/\r?\n/).slice(-12);
+  const status = footer.findLastIndex((line) => /^\s+[0-9a-f-]{36} · (?:GPT|gpt)-\S+/.test(line));
+  return status > 0
+    && footer.slice(0, status).some((line) => /^\s*›(?: |$)/.test(line))
+    && footer[status]?.trimStart().startsWith(`${thread} · `) === true
+    && footer.slice(status + 1).some((line) => /^\s*← for agents(?: |$)/.test(line));
+}
+
 export function resumedThread(argvs: readonly (readonly string[])[]): string | null {
   for (const argv of argvs) {
     const at = argv.indexOf("resume");
@@ -1282,6 +1292,12 @@ export async function codexTranscriptPath(paneId: string, cwd: string, home = de
     boundRollouts.delete(paneId);
     boundHere = undefined;
     boundNewer = [];
+  }
+  if (resumedPath !== null && resumed !== null && codexProcesses.length === 1 && !agent.unlabelled
+    && !codexProcesses.some(({ argv = [] }) => argv.some((arg) => arg === "--remote" || arg.startsWith("--remote=")))) {
+    const visible = await paneRead({ paneId, source: "visible", lines: 12, stripAnsi: true }).catch(() => null);
+    if (visible !== null && resumedThreadInStatus(visible.text, resumed)
+      && (await codexProcessesOf(paneId)).key === processes) return { path: resumedPath, how: "inferred" };
   }
   const screen = paths.length ? await paneRead({ paneId, source: "recent", lines: 400, stripAnsi: true }) : null;
   const candidates = paths.flatMap((path) => {

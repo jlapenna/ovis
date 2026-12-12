@@ -4,7 +4,7 @@ import { appendFileSync, chmodSync, readFileSync, mkdirSync, mkdtempSync, readdi
 import { homedir, tmpdir } from "node:os";
 import { join, posix, win32 } from "node:path";
 import { Database } from "bun:sqlite";
-import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
+import { codexHistoryTail, forgetHistoryChains, matchCodexFirstExchange, matchCodexTranscript, matchShortCodexAnswers, resumedThread, resumedThreadInStatus, unansweredCodexQuestions, rolloutThread, readRange, defaultCodexHome } from "./codex.ts";
 import { sameDirectory, storedCwds, withoutVerbatimPrefix } from "../../platform/directory-key.ts";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { splitTurn } from "../../../web/src/lib/workBlocks.ts";
@@ -1909,4 +1909,13 @@ describe("a Codex turn that ended in an error", () => {
       expect(await codexLastTurnEnd(path, 2048)).toBe("answered");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
+});
+
+it("confirms the resumed Codex thread only in its current status footer", () => {
+  const thread = "01a26b56-0c46-7280-a1cb-afc614024552";
+  const other = "01a26b56-0c6f-7ab0-aa7a-9cdd2249b15e";
+  const footer = (id: string) => `› Ask Codex to do anything\n\n  ${id} · GPT-6.2-Sol low · Context 87% left\n  ← for agents · ? for shortcuts`;
+  expect(resumedThreadInStatus(footer(thread), thread)).toBe(true);
+  expect(resumedThreadInStatus(`${footer(thread)}\n\n${footer(other)}`, thread)).toBe(false);
+  expect(resumedThreadInStatus(`An answer mentioned ${thread}\n› Ask Codex to do anything`, thread)).toBe(false);
 });
