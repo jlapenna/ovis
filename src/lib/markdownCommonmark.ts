@@ -20,9 +20,15 @@ const md = new MarkdownIt("default", { html: true, linkify: true, typographer: f
 // address stays text (`linkNode` gets only those three kinds from `autoLinkAddress`)
 md.linkify.set({ fuzzyEmail: false, fuzzyIP: false });
 const fileTail = /\/\/\/[!#-;=?-_a-~]+/y;
+const sandboxTail = /\/(?!\/)[!#-;=?-_a-~]+/y;
 md.linkify.add("file:", { validate: (text: string, pos: number) => {
   fileTail.lastIndex = pos;
   const tail = fileTail.exec(text)?.[0];
+  return tail === undefined ? 0 : trimUrl(tail).length;
+} });
+md.linkify.add("sandbox:", { validate: (text: string, pos: number) => {
+  sandboxTail.lastIndex = pos;
+  const tail = sandboxTail.exec(text)?.[0];
   return tail === undefined ? 0 : trimUrl(tail).length;
 } });
 // every address stays as written for `linkNode`, the one place that decides what may link (the
@@ -365,5 +371,5 @@ function autoLinkAddress(children: InlineNode[]): string | null {
   const shown = children.length === 1 && children[0]!.type === "text" ? children[0]!.value : null;
   if (shown === null) return null;
   if (/^www\./i.test(shown)) return webLikeHref(shown);
-  return /^(?:https?:\/\/|file:\/\/\/)/i.test(shown) ? shown : null;
+  return /^(?:https?:\/\/|file:\/\/\/|sandbox:\/(?!\/))/i.test(shown) ? shown : null;
 }

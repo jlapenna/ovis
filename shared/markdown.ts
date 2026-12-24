@@ -93,7 +93,7 @@ export function webLikeHref(target: string): string | null {
  */
 export function markdownFileTarget(href: string): string | null {
   const value = href.trim();
-  if (/^file:\/\/\//i.test(value)) return fileUriPath(value);
+  if (/^(?:file:\/\/\/|sandbox:\/(?!\/))/i.test(value)) return fileUriPath(value);
   if (value === "" || value.startsWith("#")) return null;
   const target = value.replace(/#(?!L\d+(?:-L?\d+)?$).*$/, "");
   const path = target.replace(/(?::\d+){1,2}$|#L\d+(?:-L?\d+)?$/, "");
@@ -110,7 +110,7 @@ export function markdownFileNode(href: string, children: InlineNode[]): InlineNo
   const path = markdownFileTarget(href);
   if (path === null) return null;
   const written = href.trim();
-  return /^file:/i.test(written) || !/%[0-9a-f]{2}/i.test(written) || path === written
+  return /^(?:file|sandbox):/i.test(written) || !/%[0-9a-f]{2}/i.test(written) || path === written
     ? { type: "file", path, children } : { type: "file", path, written, children };
 }
 
@@ -162,11 +162,11 @@ function codexFileCitation(token: string): { path: string; label: string } | nul
  * once, for every opener before it.
  */
 export function* inlineMarks(source: string): Generator<RegExpExecArray> {
-  const marker = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\([^\s)]+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|file:\/\/\/[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
+  const marker = /(`[^`\n]+`|:codex-file-citation\{(?:[ \t]*[a-z_]+="[^"\\\n]*(?:\\(?:["\\/bfnrt]|u[0-9A-Fa-f]{4})[^"\\\n]*)*")+[ \t]*\}|\\\(.+?\\\)|\$(?:[^\s$\\`]|[^\s$`][^\n\r\u2028\u2029$`]*[^\s$\\`])\$(?![A-Za-z0-9_${#@*(`])|\[[^\]\n]+\]\([^\s)]+(?:[ \t]+(?:"[^"\n]*"|'[^'\n]*'|\([^()\n]*\)))?\)|<https?:\/\/[^\s<>]+>|(?:file:\/\/\/|sandbox:\/(?!\/))[!#-;=?-_a-~]+|https?:\/\/[!-;=?-~]+|www\.[!-;=?-~]+|\*\*[^*\n]+\*\*|__(?=\S)[^\n]*?\S__(?![\p{L}\p{N}\p{M}_])|~~[^~\n]+~~|\*[^*\n]+\*(?!\*)|_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_]))/yu;
   const emphasis = /_(?=\S)[^\n]*?\S_(?![\p{L}\p{N}\p{M}_])/yu;
   const strong = /\*\*[^*\n]+\*\*/y;
   const word = /^[\p{L}\p{N}\p{M}_]$/u;
-  const opener = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|https?:\/\/|www\./g;
+  const opener = /[`[<*_~$]|:codex-file-citation\{|\\\(|file:\/\/\/|sandbox:\/(?!\/)|https?:\/\/|www\./g;
   const next = (pattern: RegExp, startsAt: (index: number) => boolean = () => true): ((from: number) => number) => {
     let found = -1;
     return (from) => {
@@ -262,7 +262,7 @@ export function parseInline(source: string, links = true, depth = 0): InlineNode
       const citation = links ? codexFileCitation(token) : null;
       nodes.push(citation === null ? { type: "text", value: token }
         : { type: "file", path: citation.path, children: [{ type: "text", value: citation.label }] });
-    } else if (token.startsWith("file:///")) {
+    } else if (/^(?:file:\/\/\/|sandbox:\/(?!\/))/i.test(token)) {
       token = trimUrl(token);
       const path = fileUriPath(token);
       nodes.push(links && path !== null ? { type: "file", path, children: [{ type: "text", value: token }] } : { type: "text", value: token });
