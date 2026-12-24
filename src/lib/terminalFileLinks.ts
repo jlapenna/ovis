@@ -12,7 +12,7 @@ const NAME = "\\p{L}\\p{N}\\p{M}_";
  */
 const FILE_PATH = new RegExp(`(?:^|[^${NAME}/.@~:-])(((?:~\\/|\\.{1,2}\\/|\\/)?(?:[${NAME}@.+-]+\\/)*[${NAME}@+-][${NAME}@.+-]*\\.[A-Za-z0-9]{1,8})(?::\\d+(?::\\d+)?|#L\\d+(?:-L?\\d+)?)?)(?![${NAME}/])`, "gu");
 const CALL = /\s*\((?!\d+(?:,\d+)?\))/y;
-const FILE_URI = /file:\/\/\/[^\s<>"`]+/gi;
+const FILE_URI = /(?:file:\/\/\/|sandbox:\/(?!\/))[^\s<>"`]+/gi;
 const MAX_LINE_CHARS = 8192;
 
 /**
