@@ -9,6 +9,7 @@ import { fleetPreview } from "./platform/preview.ts";
 import { createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
+import { framedSites } from "./routes/static.ts";
 import { AuditLog } from "./services/access/audit-log.ts";
 import { RelayReceiptIds } from "./services/machines/machine-relay.ts";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
@@ -726,7 +727,7 @@ export function createServer(
   });
   // a panel goes with its tab: each roster this server reads says which tabs are left (BrowserPanels.observe)
   const browserPanels = machines ? new BrowserPanels({
-    stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
+    stateDir, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, framedSites,
     forward: (id, remotePort, bind, signal) => machines.forwardWebPort(id, remotePort, bind, server.port ?? DEFAULT_PORT, signal, "panel"),
     release: (id, remotePort, bind) => machines.releaseWebPort(id, remotePort, bind),
   }) : null;

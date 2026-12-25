@@ -156,6 +156,16 @@ it("has the server keep a site shown again in the window's own place at once, wi
   expect(mounted.panel?.held).toMatchObject({ panelId: "panel-1", tabId: "t1" });
 });
 
+it("says a window draws a site only where the server's panel does, as for one whose origin its PC lists; any other is the agent browser's", async () => {
+  for (const [runs_in, windowDrawn] of [["viewer", true], ["pc", false]] as const) {
+    const backend = server([{ ...own("bp_site", "t1", "https://docs.example.test/"), runs_in, profile: runs_in === "viewer" ? "viewer" : "agent" }]);
+    const mounted = await mount(backend, { page: "site:https://docs.example.test/", drawn: false });
+    expect(mounted.panel).toMatchObject({ servedBy: "local", address: "https://docs.example.test/", held: { panelId: "bp_site", tabId: "t1" }, windowDrawn, remote: null });
+    await page!.close();
+    page = undefined;
+  }
+});
+
 it("places each page its tab holds where the layout puts pages, while the window's own place shows another page", async () => {
   const backend = server([{ ...own("bp_agent", "t1", "https://example.com/"), owners: [{ tab_id: "t1", pane_id: "t1:p1", placement: "pane" }] }]);
   const placed: string[] = [];

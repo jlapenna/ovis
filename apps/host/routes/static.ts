@@ -8,12 +8,12 @@
 import type { BunFile } from "bun";
 import { existsSync } from "node:fs";
 import { join, normalize, resolve, sep } from "node:path";
-import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
+import { accountServiceOrigin, CSP_DIRECTIVES, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, pagePolicy, parseFrameAncestors, parseFramedSites, REVALIDATE, shellContentSecurityPolicy } from "../../../packages/protocol/web-policy.ts";
 import { GLOBAL_RELAY, REGIONAL_RELAYS } from "../../../packages/protocol/relay-regions.ts";
 import { RENDER_HOST_HTML, RENDER_HOST_PATH } from "../../../packages/protocol/render-host.ts";
 import { ASSETS } from "../platform/entries.ts";
 
-export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, REVALIDATE, shellContentSecurityPolicy };
+export { accountServiceOrigin, DEFAULT_ACCOUNT_SERVICE, IMMUTABLE_CACHE, parseFrameAncestors, parseFramedSites, REVALIDATE, shellContentSecurityPolicy };
 
 // A URL's pathname is not a file path: on Windows it is `/C:/...`, and spaces come percent-encoded.
 const DIST_DIR = join(ASSETS, "dist");
@@ -69,14 +69,33 @@ function browserRelays(): string {
 
 const cspCache = new Map<string, string>();
 const warnedFrameAncestors = new Set<string>();
+const warnedFramedSites = new Set<string>();
 
-/** The policy for a request from `origin` (requestOrigin): its host's other ports may be framed. */
+/**
+ * The origins `OVIS_FRAME_SITES` lists, as read now: the sites a window of this server frames itself, which the page
+ * policy lets it frame and a browser panel says it draws (apps/host/services/browser/browser-panels.ts). An invalid
+ * value lists none, and is said once.
+ */
+export function framedSites(): readonly string[] {
+  const raw = process.env["OVIS_FRAME_SITES"] ?? "";
+  if (raw === "") return [];
+  const sites = parseFramedSites(raw);
+  if (sites.invalid && !warnedFramedSites.has(raw)) {
+    if (warnedFramedSites.size >= 64) warnedFramedSites.clear();
+    warnedFramedSites.add(raw);
+    console.warn("Ignoring invalid OVIS_FRAME_SITES; no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards or paths.");
+  }
+  return sites.origins;
+}
+
+/** The policy for a request from `origin` (requestOrigin): its host's other ports may be framed, and the sites `OVIS_FRAME_SITES` lists. */
 export function contentSecurityPolicy(origin?: string, options?: { allowFrameAncestors?: boolean }): string {
   const account = accountServiceOrigin(process.env["OVIS_ACCOUNT_SERVICE_URL"] ?? DEFAULT_ACCOUNT_SERVICE);
   // Browser-direct multi-PC (OtherPcs) also opens migrated/saved relay pairings when the account service is off.
   const relays = browserRelays();
   const rawAncestors = options?.allowFrameAncestors === false ? "" : (process.env["OVIS_FRAME_ANCESTORS"] ?? "");
-  const key = `${origin ?? ""}\0${account ?? ""}\0${relays}\0${rawAncestors}`;
+  const sites = framedSites().join(" ");
+  const key = `${origin ?? ""}\0${account ?? ""}\0${relays}\0${rawAncestors}\0${sites}`;
   const cached = cspCache.get(key);
   if (cached !== undefined) return cached;
   let host: string | null = null;
@@ -94,7 +113,7 @@ export function contentSecurityPolicy(origin?: string, options?: { allowFrameAnc
   }
   const policy = CSP_DIRECTIVES.map((directive) => {
     if (directive === "frame-src 'self'") {
-      const extras = [frameable ? `http://${host}:* https://${host}:*` : "", account !== null ? "blob:" : ""].filter(Boolean);
+      const extras = [frameable ? `http://${host}:* https://${host}:*` : "", sites, account !== null ? "blob:" : ""].filter(Boolean);
       return extras.length > 0 ? `frame-src 'self' ${extras.join(" ")}` : directive;
     }
     if (directive === "connect-src 'self'") {
