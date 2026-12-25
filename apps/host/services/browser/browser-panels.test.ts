@@ -435,7 +435,7 @@ describe("browser-panels.json", () => {
     silenced = spyOn(console, "error").mockImplementation(() => {});
     const row = { id: "panel-0001", machine_id: "local", url: "https://docs.example.test/", runs_in: "viewer", profile: "viewer", owners: [{ tab_id: "w1:t1", pane_id: "w1:p1" }], opened_at: 1_000 };
     writeFileSync(join(dir, BROWSER_PANELS_FILE), JSON.stringify({ v: 2, panels: [row] }));
-    expect(registry(dir, here(), ["https://docs.example.test"]).list()).toEqual([]);
+    expect(registry(dir, here(), ["https://docs.example.test"]).panels.list()).toEqual([]);
   }));
 
   it("starts empty over a damaged file and keeps it beside the next one written", () => withTempDir("ovis-panels-", async (dir) => {

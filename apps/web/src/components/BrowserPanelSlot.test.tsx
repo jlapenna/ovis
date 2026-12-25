@@ -45,9 +45,11 @@ async function slot(kept: BrowserPanel, { origin = "http://127.0.0.1:7317/", she
     list: async () => [structuredClone(kept)],
     open: async ({ url }: OpenBrowserPanelRequest) => { if (url !== kept.url) throw new Error(`not asked: ${url}`); return structuredClone(kept); },
     close: async () => null,
+    display: async () => ({ url: kept.url }),
   }, () => { throw new Error("no paired PC here"); });
   const props: BrowserPanelSlotProps = {
-    page: `site:${kept.url}`, watching: false, live: true, machineId: "local", pane: { pane_id: "t1:p1", tab_id: "t1" }, close: () => {}, panels,
+    page: `site:${kept.url}`, watching: false, live: true, machineId: "local", pane: { pane_id: "t1:p1", tab_id: "t1" }, open: () => true, close: () => {}, panels,
+    covered: false, hidden: false, docked: true,
     machines: [{ id: "local", name: "Desk", kind: "local", enabled: true, state: "connected", error: null, snapshot: { panes: [{ pane_id: "t1:p1", tab_id: "t1" }], tabs: [], workspaces: [] } as unknown as SessionSnapshot }],
   };
   await page.render(<SettingsProvider><BrowserPanelSlot {...props} /></SettingsProvider>);
