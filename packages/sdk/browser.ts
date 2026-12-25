@@ -21,7 +21,8 @@ export interface OpenBrowserPanelOptions extends BrowserPanelOptions {
   /**
    * The page's own profile, as the panel says it: `viewer` for a localhost page and for a site whose origin the PC
    * lists (`OVIS_FRAME_SITES`), `agent` for any other site. Another is refused (`browser_profile_not_shared`) and
-   * nothing opens: `viewer` asks for a site only where the person's own browser shows it.
+   * nothing opens: `viewer` opens a site only where the PC lists its origin. That is the PC's setting, not word
+   * that a window drew the page: a window that cannot frame the site shows it as any other.
    */
   readonly profile?: string | undefined;
   readonly place?: BrowserPlace | undefined;
