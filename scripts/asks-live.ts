@@ -12,7 +12,7 @@
  * bun scripts/asks-live.ts --agent claude,agy,pi [--untold] [--args JSON] [--keep] --live
  * --untold: leave out the sentence that tells a Collie to use a card (lib/collie.ts collieMessage).
  * --args: more arguments for each agent's launch, a JSON array.
- * --keep: leave the scratch host's folder for a look.
+ * --keep: after an agent's row, leave its scratch host running for a look until Ctrl+C, then stop it as usual.
  */
 import { readdirSync } from "node:fs";
 import { ASK_AGENTS, ASKS_PATH, type Ask } from "../packages/protocol/ask.ts";
@@ -54,6 +54,8 @@ async function check(agent: TaskAgent): Promise<void> {
       : { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body), signal: within(90_000) });
     return { status: response.status, body: await response.json().catch(() => null) as Record<string, unknown> | null };
   };
+  // a folder the operator named is one for every agent of the run: a file an earlier one left is not this one's
+  const there = new Set(readdirSync(host.folder).filter(name => name.endsWith(".txt")));
   const told = !flag("--untold") && ASK_AGENTS[agent] === "work";
   const row: Record<string, unknown> = { agent, cards: ASK_AGENTS[agent], told };
   const prompts: string[] = [];
@@ -173,7 +175,7 @@ async function check(agent: TaskAgent): Promise<void> {
     row["answer_status"] = answered.status;
     if (answered.status !== 200) { row["outcome"] = "answer_refused"; row["answer"] = answered.body; return; }
     let state = "";
-    for (const deadline = Date.now() + 60_000; Date.now() < deadline; await Bun.sleep(300)) {
+    for (const deadline = Date.now() + 60_000; Date.now() < deadline && !stop.signal.aborted; await Bun.sleep(300)) {
       const now = ((await page(`${ASKS_PATH}?id=${ask.id}`)).body?.["asks"] as Ask[] | undefined)?.[0];
       state = now?.state ?? "gone";
       row["reason"] = now?.reason;
@@ -182,15 +184,16 @@ async function check(agent: TaskAgent): Promise<void> {
     row["state"] = state;
     row["delivered_s"] = seconds(pressed);
     if (state !== "delivered") { row["outcome"] = "not_delivered"; return; }
-    const picked = ask.choices[choice]!.label.toLowerCase();
-    const files = () => readdirSync(host.folder).filter(name => name.endsWith(".txt"));
+    // the name in the pressed answer, whatever else its label says
+    const picked = /alpha|beta/.exec(ask.choices[choice]!.label.toLowerCase())?.[0];
+    const files = () => readdirSync(host.folder).filter(name => name.endsWith(".txt") && !there.has(name));
     for (const deadline = Date.now() + ACT_MS; Date.now() < deadline && files().length === 0 && !stop.signal.aborted; await Bun.sleep(POLL_MS)) {
       const shown = await shownNow();
       if (shown) await pass(shown);
     }
     row["files"] = files();
     row["acted_s"] = seconds(pressed);
-    row["outcome"] = files().some(name => picked.includes(name.replace(/\.txt$/, "").toLowerCase())) ? "works" : files().length ? "wrong_file" : "answer_not_acted_on";
+    row["outcome"] = picked !== undefined && files().some(name => name.toLowerCase() === `${picked}.txt`) ? "works" : files().length ? "wrong_file" : "answer_not_acted_on";
   } catch (error) {
     row["outcome"] = "error";
     row["error"] = error instanceof Error ? error.message : String(error);
@@ -198,9 +201,14 @@ async function check(agent: TaskAgent): Promise<void> {
     row["prompts"] = prompts;
     if (row["outcome"] !== "works") row["screen"] = await screen().catch(() => undefined);
     closeSocket();
-    if (flag("--keep")) row["kept"] = host.scratch;
-    else row["left"] = await host.close();
-    console.log(JSON.stringify(row));
+    if (flag("--keep") && !stop.signal.aborted) {
+      console.log(JSON.stringify({ ...row, kept: { url, scratch: host.scratch, until: "Ctrl+C" } }));
+      await new Promise<void>(done => stop.signal.addEventListener("abort", () => done(), { once: true }));
+      console.log(JSON.stringify({ agent, left: await host.close() }));
+    } else {
+      row["left"] = await host.close();
+      console.log(JSON.stringify(row));
+    }
   }
 }
 
