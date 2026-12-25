@@ -795,7 +795,7 @@ const SURFACE_SPECS = [
       ...MACHINE_ID_PROP,
       paneId: NON_EMPTY,
       url: NON_EMPTY,
-      profile: z.enum(["viewer", "agent"]).optional().meta({ description: "Open the page only if it is drawn in this profile: viewer, the person's own browser; agent, the agent's browser. Otherwise nothing opens and the call is refused (browser_profile_not_shared)." }),
+      profile: z.enum(["viewer", "agent"]).optional().meta({ description: "Open the page only if it is drawn in this profile: viewer, the person's own browser; agent, the agent's browser. Otherwise nothing opens and the call is refused (browser_profile_not_shared). viewer for a site means the PC lists its origin (OVIS_FRAME_SITES), not that a window drew the page." }),
       place: z.union([
         z.enum(["beside", "split", "tab"]),
         z.strictObject({ paneId: NON_EMPTY }),

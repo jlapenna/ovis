@@ -265,7 +265,9 @@ The answer's `panel.runs_in` says which: `viewer` for the person's window, `pc` 
 
 `profile` opens the page only if it is drawn in that profile: `"viewer"`, the person's own browser, or `"agent"`,
 the agent browser. Otherwise nothing opens and the call fails with `browser_profile_not_shared`, so
-`"profile":"viewer"` shows a site only where the person will see the page itself.
+`"profile":"viewer"` opens a site only where the PC lists its origin. That is the PC's setting, not word that a
+window drew the page: the limits on framing under [`OVIS_FRAME_SITES`](guide.md#configuration) still apply to each
+window, and one that cannot frame the site shows it as any other.
 
 `browser.control` starts driving the page for an agent in a pane of this PC, from this PC itself; the panel shows
 what the agent does, and the person's input there pauses it. The agent browser keeps one profile in Ovis's state
