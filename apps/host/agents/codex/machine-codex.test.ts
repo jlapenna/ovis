@@ -138,7 +138,7 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     const process = (await codexes.glance(hc, "t1"))!.process;
     sent = [];
     shown = screen(BREAD, B);
-    expect([await codexes.glance(hc, "t1"), codexes.seen("t1")!.thread, sent.length]).toEqual([{ process, thread: B }, B, 0]);
+    expect([await codexes.glance(hc, "t1"), codexes.seen("t1")!.thread, sent.length]).toMatchObject([{ process, thread: B }, B, 0]);
     shown = screen(BREAD);
     expect([(await codexes.glance(hc, "t1"))!.thread, (await codexes.glance(hc, "t1"))!.thread, sent.length]).toEqual([B, B, 1]);
     let go = () => {};
@@ -150,6 +150,35 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     go();
     expect((await message)!.thread).toBe(B);
     expect((await Promise.all(reads)).map((one) => one!.thread)).toEqual(Array(9).fill(B));
+  });
+
+  it("tells a conversation with a step back by either of its files, as its newest", async () => {
+    const segment = file(A).replace(".jsonl", `_${B}.jsonl`);
+    write(A, LAMPS);
+    renameSync(file(A), segment);
+    write(A, BREAD);
+    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
+    for (const text of [LAMPS, BREAD]) {
+      shown = screen(text);
+      expect((await codexes.look(hc, "t1"))!.rollout!.path).toBe(segment);
+    }
+  });
+
+  it("is not kept from it by an empty rollout, or by a tool that takes a source", async () => {
+    write(A, LAMPS, { dynamic_tools: [{ input_schema: { properties: { source: { type: "string" } } } }] });
+    writeFileSync(file(B), "");
+    shown = screen(LAMPS);
+    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
+  });
+
+  it("keeps the conversation's name for the roster under a menu, and not for a message", async () => {
+    write(A, LAMPS);
+    shown = screen("ok", A);
+    await codexes.glance(hc, "t1");
+    shown = ["  Select Model", "", "› 1. GPT-6.1 Sol   Strongest", "  2. GPT-6 Luna    Fast", "", "  enter select · esc back"].join("\n");
+    expect([(await codexes.glance(hc, "t1"))!.thread, codexes.seen("t1")!.thread, (await codexes.look(hc, "t1", true))!.thread]).toEqual([A, A, null]);
+    shown = screen("ok");
+    expect((await codexes.glance(hc, "t1"))!.thread).toBeNull();
   });
 
   it("stops a copy under way, and leaves none, once it is closed", async () => {

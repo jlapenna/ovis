@@ -124,6 +124,26 @@ it.each([false, true])("uses the connected PC's Codex text rules for paths and c
   } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
 });
 
+it("names the Codex conversation with a command and a mention too where the PC takes that (codex-target-all)", async () => {
+  const pane = "codex-all";
+  const item = { pane_id: pane, terminal_id: "term", agent: "codex", agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value: "thread", selection: "first" } };
+  const target = sessionBinding(item, "runtime")!;
+  observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
+  const calls: (string | undefined)[] = [];
+  const idle = sends(pane, { ok: true }, [], {
+    agent: "codex", agentStatus: "idle", codexTarget: target,
+    socketRef: { current: { connected: true, codexTargetAll: () => true } as HerdrSocket },
+    submitComposerMessage: (_text, _delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
+      calls.push(selection?.expectedTarget);
+      return Promise.resolve({ ok: true });
+    },
+  });
+  try {
+    for (const text of ["/compact", "look at @src/a.ts", "$skill", "!ls", "/tmp/photo.ico"]) await idle.composerSend(text);
+    expect(calls).toEqual(Array(5).fill(target));
+  } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
+});
+
 it("an offline uncertain display dismissal sends no pending action, submit or draft restore", async () => {
   const connected = false;
   const saved = savedStorage();

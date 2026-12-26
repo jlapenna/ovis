@@ -54,7 +54,9 @@ export async function pinTarget(snapshot: SessionSnapshot, paneId: string): Prom
   const branch = BRANCHES.get(agent);
   const shown = await branch?.(pane, snapshot.herdr_lifetime);
   const binding = branch ? shown?.binding
-    : agent !== "codex" ? (await confirmedTargets({ ...snapshot, panes: [pane] }))[paneId] : sessionBinding(pane, snapshot.herdr_lifetime);
+    : agent !== "codex" ? (await confirmedTargets({ ...snapshot, panes: [pane] }))[paneId]
+    // its screen tells the conversation of a Codex on another machine: enough for Chat, which shows it, not for a task
+    : process.env["OVIS_HC_MACHINE"] ? null : sessionBinding(pane, snapshot.herdr_lifetime);
   if (!binding) return null;
   const run = await agentInFront(paneId, pane.agent);
   return { pin: { binding, terminal: pane.terminal_id, agent: pane.agent, pid: run?.pid ?? null, start: run?.start ?? null }, agent, status: pane.agent_status,

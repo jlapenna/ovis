@@ -10,6 +10,7 @@ import { type AttachmentView, validGeometry } from "./terminals.ts";
 import type { TelemetryIngress, TelemetrySurface } from "../../../packages/protocol/telemetry.ts";
 import { watchedAsk, type Ask, type AsksFrame } from "../../../packages/protocol/ask.ts";
 import type { Delegation } from "../../../packages/protocol/delegation.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
 import { hostConnection } from "./connection-kinds.ts";
 import { connectionAudit } from "../services/access/audit-log.ts";
 
@@ -156,6 +157,8 @@ export function createSocket({ typingLease = () => false, clients, present, stop
   const handlers: FrameHandlers = { ...connectionFrames, ...frames };
   const featuresOf = (client: Client): ServerFeature[] => {
     const features: ServerFeature[] = SERVER_FEATURES.filter((feature) => feature !== "watch" || watchable());
+    // hc's own send, bound by its target (machine-claude-send.ts), takes a command or a mention as it takes text
+    if (hcMachine() !== null) features.push("codex-target-all");
     if (terminalHistory()) features.push("terminal-history");
     if (terminalModes()) features.push("terminal-modes");
     if (typingLease()) features.push("typing-lease");

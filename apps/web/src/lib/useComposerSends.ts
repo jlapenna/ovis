@@ -196,7 +196,7 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       }
       if (codexTarget !== null) {
         const message = composerMessage(text);
-        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway && (isPlainCodexText(message, codexTextPaths) || /^\/plan\s*$/u.test(message)))) {
+        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway && (socket?.codexTargetAll?.() === true || isPlainCodexText(message, codexTextPaths) || /^\/plan\s*$/u.test(message)))) {
           expectedTarget = codexTarget;
         }
       }
