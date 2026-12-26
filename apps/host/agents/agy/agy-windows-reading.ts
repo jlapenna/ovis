@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { HerdrPane } from "../../../../packages/protocol/protocol.ts";
 import { windowsArgv } from "../../platform/windows-processes.ts";
 import { windowsFileUsersAsync } from "../../platform/windows-restart-manager.ts";
+import { hcMachine } from "../../herdr-core/runtime.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { LOCK } from "./agy-presence.ts";
 import { agyPaneProcess, agyStoreFromLocks, resolveAgyStore, type AgyStore } from "./agy-store.ts";
@@ -97,7 +98,8 @@ async function windowsAgyReading(pane: ReadPane): Promise<AgyReading | null> {
   } catch { return null; }
 }
 
-/** The conversation Chat may show for this pane: the store its agy holds, or on Windows one that can only be read. */
-export async function agyShownStore(pane: ReadPane): Promise<AgyStore | AgyReading | null> {
+/** The conversation Chat may show for this pane: the store its agy holds, or on Windows one that can only be read. `copy` brings one on another machine of the core here first. */
+export async function agyShownStore(pane: ReadPane, copy = false): Promise<AgyStore | AgyReading | null> {
+  if (hcMachine() !== null) return resolveAgyStore(pane, undefined, copy);
   return process.platform === "win32" ? windowsAgyReading(pane) : resolveAgyStore(pane);
 }

@@ -399,7 +399,7 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       return { source: "grok-transcript", path: found.path, ...(found.grokDatabase ? { grokDatabase: found.grokDatabase } : {}) };
     }
     if (agent === "agy") {
-      const found = await agyShownStore(pane);
+      const found = await agyShownStore(pane, true);
       if (!found) throw new ConversationUnavailable("no_session_path");
       let transcriptExists: boolean;
       try { transcriptExists = !!statSync(found.path, { throwIfNoEntry: false }); }

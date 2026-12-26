@@ -24,7 +24,7 @@ export async function confirmedTargets(snapshot: SessionSnapshot): Promise<Recor
   const local = !process.env["OVIS_HC_MACHINE"];
   const looks = await Promise.all(snapshot.panes.map(async (pane) => {
     // the pin the lookup confirmed (none when its own reads of herdr's report already disagree)
-    if (pane.agent === "agy") return local ? { pane, agy: await agySelection(pane.pane_id).catch(() => null) } : null;
+    if (pane.agent === "agy") return { pane, agy: await agySelection(pane.pane_id).catch(() => null) };
     if (pane.agent === "pi") return local ? { pane, pi: (await piTarget(pane.pane_id)).seen } : null;
     // the reported session is dropped first: only this host's own look at the process in front names one here
     if (pane.agent === "claude") return { pane, claude: await (hcMachine() === null ? currentClaudePane : machineClaudeNow)({ ...pane, agent_session: null }).catch(() => null) };

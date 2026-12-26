@@ -9,9 +9,13 @@ import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
+import { hcMachine } from "../../herdr-core/runtime.ts";
+import { machineAgy, machineAgyLedger, type MachineAgy } from "./machine-agy.ts";
 
 export interface AgyStore {
   root: string; session: string; path: string; pid: number; started: string; ledgerIdentity?: string | null | undefined;
+  /** On another machine of the core, whose files are not here: the database there (device:inode), and whether it holds no step. */
+  catalog?: { identity: string; empty: boolean } | null;
   /** set only on what Windows allows to be read (AgyReading), so that never passes for a store input is bound to */
   readOnly?: never;
 }
@@ -107,6 +111,8 @@ export function agyOpeningVisit(paneId: string): string | undefined {
 export function agyOwnsPane(paneId: string): boolean {
   const entry = visits.get(paneId);
   if (!entry?.store) return false;
+  // a pid of another machine means nothing here: the send itself asks that machine
+  if (hcMachine() !== null) return true;
   const { pid, started } = entry.store;
   try {
     const live = processIdentity(pid);
@@ -129,10 +135,11 @@ export function releaseAgyPane(paneId: string, visit: string | undefined): void 
 }
 
 /** `unheld` is given the process in front (as agyUnusedProcess names it) when it holds no one conversation. */
-export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">, unheld?: (process: string) => void): Promise<AgyStore | null> {
+export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">, unheld?: (process: string) => void, copy = false): Promise<AgyStore | null> {
   const id = pane.pane_id;
   const before = visits.get(id);
-  const store = await readAgyStore(pane, undefined, unheld);
+  // a machine that does not answer throws: it has not said that the conversation is gone, which would end the visit
+  const store = hcMachine() === null ? await readAgyStore(pane, undefined, unheld) : await machineAgyStore(pane, unheld, copy);
   const current = visits.get(id);
   if (current) {
     if (store ? sameAgyStore(store, current.store) : !current.store) return store;
@@ -151,6 +158,22 @@ export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">
   visits.set(id, { store, id: crypto.randomUUID(), ...(store && current?.store === null && { emptyVisit: current.id }) });
   if (visits.size > 4096) visits.delete(visits.keys().next().value!);
   return store;
+}
+
+/** readAgyStore for an Agy on the machine this server shows. Its `path` is where the copy of its ledger is kept here (machine-agy.ts). */
+async function machineAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">, unheld: ((process: string) => void) | undefined, copy: boolean): Promise<AgyStore | null> {
+  if (pane.agent !== "agy") return null;
+  const agy = await machineAgy(pane.pane_id, copy);
+  if (agy === null) return null;
+  const { pid, started, session, ledger, database, steps } = agy;
+  if (session === null || agy.unclear) { unheld?.(unwrittenAgy(pane.pane_id, pid, started)); return null; }
+  const path = machineAgyLedger(session);
+  return { root: dirname(dirname(dirname(dirname(dirname(path))))), session, path, pid, started, ledgerIdentity: ledger,
+    catalog: database === null ? null : { identity: database, empty: steps?.length === 0 } };
+}
+
+function machineAgyUnused(paneId: string, agy: MachineAgy | null): string | null {
+  return agy !== null && agy.session === null && !agy.unclear && agyStartedOnNoSession({ pid: agy.pid, argv: agy.args }) ? unwrittenAgy(paneId, agy.pid, agy.started) : null;
 }
 
 /** The store the pane's Agy holds locked now, read without counting as a visit (agyVisit): for a reader outside Chat. */
@@ -210,11 +233,13 @@ function agyFirstScreen(screen: string, pasted?: string): boolean {
 }
 
 export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: string): Promise<string | null> {
-  return agyFirstScreen(screen, pasted) ? await agyUnusedProcess(pane) : null;
+  // the send to another machine reads the input box itself (machine-claude-send.ts), whatever else that start screen shows
+  return hcMachine() !== null || agyFirstScreen(screen, pasted) ? await agyUnusedProcess(pane) : null;
 }
 
 /** The Agy in front of the pane that has begun no conversation, by its process alone: agyFreshSession asks for its screen too. */
 export async function agyUnusedProcess(pane: Pick<HerdrPane, "agent" | "pane_id">): Promise<string | null> {
+  if (hcMachine() !== null) return pane.agent === "agy" ? machineAgyUnused(pane.pane_id, await machineAgy(pane.pane_id).catch(() => null)) : null;
   // Windows names held locks from a shared, cached scan: an empty answer there proves no absence
   if (process.platform === "win32" || pane.agent !== "agy") return null;
   try {

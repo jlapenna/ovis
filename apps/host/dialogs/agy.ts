@@ -146,6 +146,25 @@ function isNativeAgyBoxStatus(raw: string): boolean {
 }
 
 /**
+ * The rows of Antigravity's live input box, `from` its `>` row up to the rule that closes it, and the rows `under` it:
+ * only its task tray and status row may stand there. None do where a `statusLine` command prints nothing.
+ */
+export function agyInputBox(lines: readonly string[]): { from: number; to: number; under: string[] } | null {
+  const from = findLastIndex(lines as string[], (line, index) => /^>(?:\s|$)/.test(line.trim()) && SOLID_RULE_RE.test(cleanLine(lines[index - 1] ?? "")));
+  const to = from < 0 ? -1 : lines.findIndex((line, index) => index > from && SOLID_RULE_RE.test(cleanLine(line)));
+  if (to < 0) return null;
+  const under = lines.slice(to + 1).filter((line) => cleanLine(line) !== "");
+  const isTrayLine = (line: string): boolean => {
+    const clean = cleanLine(line);
+    return SOLID_RULE_RE.test(clean) || clean.startsWith("● ");
+  };
+  const last = under.at(-1);
+  const ends = last === undefined || ((isNativeAgyBoxStatus(last) || isCustomAgyStatusRow(last)) && under.slice(0, -1).every(isTrayLine))
+    || (under.length >= 2 && isNativeAgyBoxStatus(under.at(-2)!) && isCustomAgyStatusRow(last) && under.slice(0, -2).every(isTrayLine));
+  return ends ? { from, to, under } : null;
+}
+
+/**
  * Why an Antigravity pane that reads blocked shows no dialog a reader knows yet. Antigravity tells its own question
  * blocked (OSC 7501), so herdr can say so while the screen still ends with its input box (`box`: `>` between two rules,
  * only its task tray and status row under it), its last reply's numbered rows above, or with a frame of the dialog
@@ -156,19 +175,7 @@ export function agyCardPending(screen: string): "box" | "ask" | null {
   const lines = Bun.stripANSI(screen).split(/\r?\n/);
   const hintIndex = findLastIndex(lines, (_, index) => AGY_ASK_HINT_RE.test(wrapped(lines, index)));
   if (hintIndex >= 0 && agyHintEndsScreen(lines, hintIndex, AGY_ASK_HINT_RE)) return "ask";
-  const box = findLastIndex(lines, (line, index) => /^>(?:\s|$)/.test(line.trim()) && SOLID_RULE_RE.test(cleanLine(lines[index - 1] ?? "")));
-  const bottom = box < 0 ? -1 : lines.findIndex((line, index) => index > box && SOLID_RULE_RE.test(cleanLine(line)));
-  if (bottom < 0) return null;
-  const rawUnder = lines.slice(bottom + 1).filter((line) => cleanLine(line) !== "");
-  if (rawUnder.length === 0) return null;
-  const isTrayLine = (line: string): boolean => {
-    const clean = cleanLine(line);
-    return SOLID_RULE_RE.test(clean) || clean.startsWith("● ");
-  };
-  const last = rawUnder.at(-1)!;
-  if ((isNativeAgyBoxStatus(last) || isCustomAgyStatusRow(last)) && rawUnder.slice(0, -1).every(isTrayLine)) return "box";
-  if (rawUnder.length >= 2 && isNativeAgyBoxStatus(rawUnder.at(-2)!) && isCustomAgyStatusRow(last) && rawUnder.slice(0, -2).every(isTrayLine)) return "box";
-  return null;
+  return (agyInputBox(lines)?.under.length ?? 0) > 0 ? "box" : null;
 }
 
 /**

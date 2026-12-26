@@ -23,7 +23,7 @@ import { codexChatOn } from "../panes/codex-chat-shown.ts";
 import type { PendingInputs, FirstMessageAsk, PendingIdentity } from "../panes/pending-input.ts";
 import { canQueueText, isQueueAgent } from "../../../packages/protocol/submit.ts";
 import { MACHINE_UNCONFIRMED_MESSAGE, submitNotTyped } from "../../../packages/protocol/submit-outcome.ts";
-import { sendToMachineClaude } from "./machine-claude-send.ts";
+import { sendToMachineAgent } from "./machine-claude-send.ts";
 import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
@@ -99,7 +99,7 @@ export type PendingFramesContext = {
 };
 
 export function createPendingFrames({ messageWriter, captureTarget, options, clients, attachments, serialize, laneBusy, authorizeSocket, submitText, queueHeld, cardWaiting, SUBMIT_DEADLINE_MS, commands, PI_RESUME_LIMIT, pending, hasGrant, elapsed, resumeKey, PI_RESUME_MS, completed, submitting, requestBook, requestFingerprint, pendingLease, pendingContext, pinPiSession, omoUnpinnedFault, typedWhileOmpStarted, dispatchPendingText, authorizePending, replayPendingOutcome, draftConfirmations, drainPending, askFirstMessage, pendingRequests, ompWaits, ompStarts, linesTyped, currentIdentity, behindCodexTurn, pushResumed, prunePi, withdrawn, piTyped, discardPiReceipt, bindLaunched, dispatchPending, takenWithPane, FIRST_MESSAGE_OWNER, isClient, agentRuns, TYPED_WHILE_WAITING, LAUNCH_GONE }: PendingFramesContext) {
-  // command keys whose text may be with the Claude of another machine already, while hc has not answered
+  // command keys whose text may be with an agent of another machine already, while hc has not answered
   const machineWrites = new Set<string>();
   // per connection and pane: the message whose Claude paste had its Enter withheld (WithheldEnterError), as pasted and where
   const withheldConfirmations = new WeakMap<SocketLike, Map<string, { text: string; identity: PendingIdentity; pasted: string }>>();
@@ -307,7 +307,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           claim = { key, hash };
           tasks.begin(key, message.pane_id, message.command_key!);
         }
-        const toMachineClaude = (text: string, leased: BrowserLease | null, left: () => boolean = () => false) => sendToMachineClaude(message, text, {
+        const toMachineAgent = (text: string, leased: BrowserLease | null, left: () => boolean = () => false) => sendToMachineAgent(message, text, {
           writer: () => messageWriter("composer", client, message.pane_id, undefined),
           lifetime: () => options.currentLifetime?.(),
           lease: () => {
@@ -322,7 +322,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               if (claim) machineWrites.add(claim.key);
             };
           },
-          arrived: arrival.claudeGeneration,
+          arrived: { claude: arrival.claudeGeneration, agy: arrival.agyVisit },
           uncertain: afterWriteFailure,
         });
         if (waits) {
@@ -342,7 +342,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           const enqueue = async (canRecover: boolean): Promise<SubmitReply> => {
             const text = pendingText(message.text);
-            if (await toMachineClaude(text, lease)) return { ok: true };
+            if (await toMachineAgent(text, lease)) return { ok: true };
             const mark = pending.mark(message.pane_id);
             const acceptWaitingCard = capabilities().agents === "reported" || message.delivery === "hold";
             let context: PendingContextRead;
@@ -527,7 +527,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
           };
           if (waitsForOmp()) return queueForOmp();
           const goesAt = new Date().toISOString();
-          if (await toMachineClaude(framed.text, arrived, () => way?.left === true)) { sendingAt = goesAt; return; }
+          if (await toMachineAgent(framed.text, arrived, () => way?.left === true)) { sendingAt = goesAt; return; }
           if (message.typed === true && ompStarts.has(message.pane_id)) linesTyped.set(message.pane_id, (linesTyped.get(message.pane_id) ?? 0) + 1);
           const current = message.typed === true ? null : await currentIdentity(message.pane_id, null, null, originalPi);
           if (current) {

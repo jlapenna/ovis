@@ -10,7 +10,7 @@ import { agyFirstRequest } from "../agents/agy/agy-delivery.ts";
 
 /** An opaque send guard. A stale transcript or a runtime's last session report is insufficient. */
 export function agyBinding(pane: Pick<HerdrPane, "pane_id" | "agent" | "terminal_id">, selection: string | undefined | null, lifetime?: string): string | null {
-  return pane.agent === "agy" && pane.terminal_id && lifetime && selection && !process.env["OVIS_HC_MACHINE"]
+  return pane.agent === "agy" && pane.terminal_id && lifetime && selection
     ? JSON.stringify(["agy", lifetime, pane.pane_id, pane.terminal_id, selection]) : null;
 }
 
@@ -77,6 +77,13 @@ export async function agySelection(paneId: string, pasted?: string, seen?: (scre
   let process: string | undefined;
   const store = await resolveAgyStore(pane, name => { process = name; });
   const visit = agyVisit(paneId);
+  if (store?.catalog !== undefined) {
+    // on another machine, which was asked for all of it in one look: its files are not here to be looked at
+    const file = store.ledgerIdentity ?? (store.catalog?.empty ? store.catalog.identity : null);
+    if (!file) return null;
+    const [dev, ino] = file.split(":") as [string, string];
+    return fileSelection(visit, store, store.ledgerIdentity ? store.path : agyDatabasePath(store.path), { dev: BigInt(dev), ino: BigInt(ino) });
+  }
   if (store) {
     const stat = (path: string) => lstatSync(path, { throwIfNoEntry: false, bigint: true });
     const transcript = stat(store.path);

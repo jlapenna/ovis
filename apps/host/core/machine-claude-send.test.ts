@@ -1,14 +1,17 @@
-import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { OVIS_CLAUDE_SOURCE, sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import type { PaneInfo } from "../../../packages/protocol/runtime-api.ts";
 import { claudeGeneration, claudeSeen } from "../agents/claude/claude-generation.ts";
 import { machineClaudePane } from "../agents/claude/claude-selection.ts";
 import * as machine from "../agents/claude/machine-transcript.ts";
+import { agyVisit } from "../agents/agy/agy-store.ts";
+import * as machineAgy from "../agents/agy/machine-agy.ts";
+import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import * as herdr from "../herdr/client.ts";
 import { HerdrError } from "../herdr/client.ts";
 import { inputController, ovisWriter } from "../terminal/input-ledger.ts";
-import { sendToMachineClaude } from "./machine-claude-send.ts";
+import { sendToMachineAgent } from "./machine-claude-send.ts";
 
 const pane = { pane_id: "t1", terminal_id: "term-t1", agent: "claude", agent_status: "idle", agent_session: null } as unknown as PaneInfo;
 const names = ["OVIS_HC_MACHINE", "OVIS_HC_MACHINE_ID"] as const;
@@ -46,9 +49,9 @@ afterEach(() => {
   names.forEach((name, at) => { if (before[at] === undefined) delete process.env[name]; else process.env[name] = before[at]; });
 });
 
-const send = (more: { text?: string; [name: string]: unknown } = {}, mayType = () => {}, arrived?: string) => sendToMachineClaude(
+const send = (more: { text?: string; [name: string]: unknown } = {}, mayType = () => {}, arrived?: string) => sendToMachineAgent(
   { type: "submit", id: 1, pane_id: "t1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, more.text ?? "hello",
-  { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => mayType, arrived, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+  { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => mayType, arrived: { claude: arrived, agy: undefined }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
 const target = async () => sessionBinding(await machineClaudePane(pane), "life")!;
 
 it("sends one message through hc to the conversation it was written for", async () => {
@@ -174,4 +177,53 @@ it("says that nothing was typed where the call never left this PC", async () => 
   afterwards = () => { throw new HerdrError("cancelled", "gave up"); };
   expect(await send({ expected_target: bound })).toBe("agent_not_ready");
   expect(unsure).toBe(0);
+});
+
+describe("to an Antigravity", () => {
+  const agy = { ...pane, agent: "agy", pane_id: "a1", terminal_id: "term-a1" } as PaneInfo, RULED = "─".repeat(60);
+  const SESSIONS = ["11111111-2222-4333-8444-555555555555", "99999999-2222-4333-8444-555555555555"] as const;
+  let shown: string | null, ledger: string | null;
+  beforeEach(() => {
+    shown = SESSIONS[0];
+    ledger = "1:2";
+    screen = ["  Done.", RULED, ">", RULED].join("\n");
+    const spies = [
+      spyOn(herdr, "paneGet").mockImplementation(async () => agy as never),
+      spyOn(machineAgy, "machineAgy").mockImplementation(async () => ({ pid: 7, started: "boot:1", session: shown, unclear: false, ledger, database: "1:3", args: ["agy"], steps: [] })),
+      spyOn(machineAgy, "machineAgyLedger").mockImplementation((id) => `/none/brain/${id}/.system_generated/logs/transcript_full.jsonl`),
+    ];
+    restore.unshift(...spies.map((spy) => () => spy.mockRestore()));
+  });
+  const say = (more: Record<string, unknown> = {}, arrived = agyVisit("a1")) => sendToMachineAgent(
+    { type: "submit", id: 1, pane_id: "a1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, "hello",
+    { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: arrived }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+
+  it("goes to the conversation Chat showed, by its visit or by a target", async () => {
+    const bound = agyBinding(agy, await agySelection("a1"), "life")!;
+    expect([await say(), await say({ expected_target: bound }), typed.length]).toEqual([true, true, 2]);
+    const arrived = agyVisit("a1");
+    shown = SESSIONS[1];
+    expect([await say({}, arrived), await say({ expected_target: bound }), typed.length]).toEqual(["pending_target_changed", "pending_target_changed", 2]);
+  });
+
+  it("begins the conversation of an Agy that has none, and is unsure where another one took the message", async () => {
+    shown = null;
+    await agySelection("a1");
+    afterwards = () => { shown = SESSIONS[0]; ledger = null; };
+    expect([await say(), unsure]).toEqual([true, 0]);
+    ledger = "1:2";
+    afterwards = () => { shown = SESSIONS[1]; };
+    expect([await say(), unsure, typed.length]).toEqual(["submit_changed", 1, 2]);
+  });
+
+  it("types nothing over a draft, under a menu, or where the machine does not answer", async () => {
+    await agySelection("a1");
+    screen = ["  Done.", RULED, "> half", RULED].join("\n");
+    expect(await say()).toBe("input_draft");
+    screen = "Keyboard: ↑/↓ Navigate  enter Select  esc Go Back";
+    expect(await say()).toBe("agent_not_ready");
+    screen = ["  Done.", RULED, ">", RULED].join("\n");
+    spyOn(machineAgy, "machineAgy").mockImplementation(async () => { throw new Error("no answer"); });
+    expect([await say(), typed.length]).toEqual(["agent_not_ready", 0]);
+  });
 });

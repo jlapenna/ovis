@@ -1,3 +1,4 @@
+import { hcMachine } from "../herdr-core/runtime.ts";
 import type { InteractivePrompt } from "../../../packages/protocol/protocol.ts";
 import { paneTranscript } from "./transcript-paths.ts";
 import { ConversationUnavailable } from "../agents/common/conversation-shared.ts";
@@ -44,6 +45,8 @@ const RECORDS: Readonly<Record<string, RecordSource>> = {
   grok: { record: grokRecord, read: async (paneId) => { const path = await grokSessionFile(paneId); return path === null ? undefined : within(path, grokRecord.pending(await tail(path))); } },
   // the conversation database, read from a private copy on a file thread (agy.ts)
   agy: { record: agyRecord, read: async (paneId) => {
+    // the copy of another machine's has no payload to tell a card by: its screen does
+    if (hcMachine() !== null) return undefined;
     const found = await paneTranscript(paneId);
     return found.source === "agy-transcript" ? within(found.path, agyRecord.pending(await agyPendingStepsOffThread(found.path))) : undefined;
   } },

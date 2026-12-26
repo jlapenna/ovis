@@ -1,3 +1,4 @@
+import { hcMachine } from "../herdr-core/runtime.ts";
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import type { TaskAgent } from "../../../packages/protocol/task-agents.ts";
 import { resolveAgyStore } from "../agents/agy/agy-store.ts";
@@ -14,7 +15,8 @@ export async function resolveAgentTasks(pane: HerdrPane & { agent: TaskAgent }) 
       return !session || session.grokDatabase ? null : { path: session.path, started: processStartLowerBound(session.pid), owner: null };
     }
     case "agy": {
-      const store = await resolveAgyStore(pane);
+      // its tasks are told by files and processes of this PC
+      const store = hcMachine() === null ? await resolveAgyStore(pane) : null;
       return store && { path: store.path, started: await processStartUpperBoundAsync(store.pid), owner: `${store.pid}:${store.started}` };
     }
   }
