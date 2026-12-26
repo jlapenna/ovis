@@ -60,25 +60,43 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect(await codexes.look(hc, "t1")).toMatchObject({ thread: B, rollout: null });
   });
 
-  it("is otherwise the only one whose answers the screen shows", async () => {
+  it("is told by nothing that was said, and by no subagent's rollout", async () => {
     write(A, LAMPS);
-    write(B, BREAD);
     shown = screen(LAMPS);
-    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
-    shown = screen("Something neither of them ever said, which is long enough to be told from any other answer there is.");
-    expect((await codexes.look(hc, "t1"))!.thread).toBeNull();
-    write(B, LAMPS);
-    shown = screen(LAMPS);
-    expect((await codexes.look(hc, "t1"))!.thread).toBeNull();
-  });
-
-  it("takes no subagent's rollout for it", async () => {
+    expect(await codexes.look(hc, "t1")).toMatchObject({ thread: null, rollout: null, fresh: false });
     write(A, LAMPS, { parent_thread_id: B });
-    shown = screen(LAMPS);
+    shown = screen("ok", A);
     expect((await codexes.look(hc, "t1"))!.rollout).toBeNull();
   });
 
-  it("sends the end of a rollout once, and copies it here, then only what was written since", async () => {
+  it("is a new one until something is written", async () => {
+    // Codex's own card can stand on it, with a list
+    shown = ["  >_ OpenAI Codex (v0.180.0)", "     ~/p", "", "  Your 2026 Codex Recap", "› Watch now", "  Don’t ask again for 2026", "", "  ↑↓ choose · enter select · esc dismiss · type to continue", ...foot(A)].join("\n");
+    expect(await codexes.look(hc, "t1")).toMatchObject({ thread: A, fresh: true });
+    write(A, LAMPS);
+    expect((await codexes.look(hc, "t1"))!.fresh).toBe(false);
+  });
+
+  it("tells whether a message began it: the only one in it, and the same", async () => {
+    shown = screen("ok", A);
+    expect(await codexes.began(hc, "t1", "Go on", 1)).toBe(false);
+    const late = codexes.began(hc, "t1", "Go  on\n");
+    write(A, LAMPS);
+    expect([await late, await codexes.began(hc, "t1", "Go off")]).toEqual([true, false]);
+    appendFileSync(file(A), asked("Go on"));
+    expect(await codexes.began(hc, "t1", "Go on")).toBe(false);
+  });
+
+  it("asks again for a header that was still being written", async () => {
+    mkdirSync(dirname(file(A)), { recursive: true });
+    writeFileSync(file(A), "");
+    shown = screen("ok", A);
+    expect((await codexes.look(hc, "t1"))!.rollout).toBeNull();
+    appendFileSync(file(A), JSON.stringify({ type: "session_meta", payload: { id: A, source: "vscode" } }) + "\n");
+    expect((await codexes.look(hc, "t1"))!.rollout!.path).toBe(file(A));
+  });
+
+  it("sends a header once, and copies a rollout here, then only what was written since", async () => {
     write(A, LAMPS);
     appendFileSync(file(A), answer("é".repeat(40_000)) + answer(LAMPS));
     shown = screen(LAMPS, A);
@@ -113,24 +131,6 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect(codexHistorySegments(path, codexes.codexHome)).toHaveLength(1);
   });
 
-  it("finds the conversation behind any number of its subagents' newer rollouts, and sends no more than one answer holds", async () => {
-    write(A, LAMPS);
-    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
-    const id = (at: number) => `01a2b3f0-0307-7fd1-b8c2-${String(at).padStart(12, "0")}`;
-    for (let at = 0; at < 20; at++) write(id(at), BREAD, { source: { subagent: "review" }, parent_thread_id: A });
-    shown = screen(LAMPS);
-    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
-    for (let at = 20; at < 50; at++) {
-      write(id(at), "x".repeat(300_000), { base_instructions: "y".repeat(200_000) });
-      utimesSync(file(id(at)), new Date(), new Date(Date.now() - at * 1000));
-    }
-    sent = [];
-    expect((await codexes.look(hc, "t2"))!.thread).toBeNull();
-    expect(sent[0]).toBeLessThan(6_100_000);
-    // what did not fit came with the second
-    expect((await codexes.look(hc, "t2"))!.thread).toBe(A);
-  });
-
   it("asks the machine nothing for a roster whose screen tells it, and leaves room for a message beside what runs for Chat", async () => {
     write(A, LAMPS);
     write(B, BREAD);
@@ -139,8 +139,6 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     sent = [];
     shown = screen(BREAD, B);
     expect([await codexes.glance(hc, "t1"), codexes.seen("t1")!.thread, sent.length]).toMatchObject([{ process, thread: B }, B, 0]);
-    shown = screen(BREAD);
-    expect([(await codexes.glance(hc, "t1"))!.thread, (await codexes.glance(hc, "t1"))!.thread, sent.length]).toEqual([B, B, 1]);
     let go = () => {};
     slow = new Promise((done) => { go = done; });
     sent = [];
@@ -150,25 +148,6 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     go();
     expect((await message)!.thread).toBe(B);
     expect((await Promise.all(reads)).map((one) => one!.thread)).toEqual(Array(9).fill(B));
-  });
-
-  it("tells a conversation with a step back by either of its files, as its newest", async () => {
-    const segment = file(A).replace(".jsonl", `_${B}.jsonl`);
-    write(A, LAMPS);
-    renameSync(file(A), segment);
-    write(A, BREAD);
-    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
-    for (const text of [LAMPS, BREAD]) {
-      shown = screen(text);
-      expect((await codexes.look(hc, "t1"))!.rollout!.path).toBe(segment);
-    }
-  });
-
-  it("is not kept from it by an empty rollout, or by a tool that takes a source", async () => {
-    write(A, LAMPS, { dynamic_tools: [{ input_schema: { properties: { source: { type: "string" } } } }] });
-    writeFileSync(file(B), "");
-    shown = screen(LAMPS);
-    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
   });
 
   it("keeps the conversation's name for the roster under a menu, and not for a message", async () => {
@@ -182,14 +161,6 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     try { expect((await codexes.glance(hc, "t1"))!.thread).toBeNull(); } finally { clock.mockRestore(); }
     shown = screen("ok");
     expect((await codexes.glance(hc, "t1"))!.thread).toBeNull();
-  });
-
-  it("is not crowded out by newer side chats", async () => {
-    write(A, LAMPS);
-    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
-    for (let at = 0; at < 20; at++) write(`01a0c7a1-56d9-7e20-9f08-${String(at).padStart(12, "0")}`, BREAD, { thread_source: "tui_side_chat" });
-    shown = screen(LAMPS);
-    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
   });
 
   it("stops a copy under way, and leaves none, once it is closed", async () => {

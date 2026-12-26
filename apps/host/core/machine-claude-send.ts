@@ -6,7 +6,7 @@ import { canQueueText } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { agyBoxOnScreen } from "../agents/agy/agy-input.ts";
 import { agyOpeningVisit, agyVisit, resolveAgyStore } from "../agents/agy/agy-store.ts";
-import { machineCodexNow, machineCodexSeen, machineCodexSession, type MachineCodexShown } from "../agents/codex/machine-codex.ts";
+import { machineCodexBegan, machineCodexNow, machineCodexSession, type MachineCodexShown } from "../agents/codex/machine-codex.ts";
 import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
@@ -61,7 +61,7 @@ async function codexBoxTaken(paneId: string): Promise<HerdrError | null> {
 }
 
 /** What the page and Ovis knew of the conversation when the message came, for one that names none. */
-interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; readonly codex: MachineCodexShown | undefined }
+interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; beginning?: boolean }
 
 interface MachineAgent {
   readonly name: string;
@@ -70,6 +70,8 @@ interface MachineAgent {
   readonly same: (pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived) => Promise<boolean | null>;
   /** The same once the message was typed. */
   readonly still: MachineAgent["same"];
+  /** Whether the message is the whole of a conversation that was new: proof of one that took long. */
+  readonly began?: (paneId: string, text: string, arrived: Arrived) => Promise<boolean>;
 }
 
 const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived) => {
@@ -79,27 +81,33 @@ const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived)
 };
 
 /** What the terminal's Codex shows now against what the message was for: false for another one, null where the screen does not tell. */
-async function codexNow(pane: PaneInfo, target: string | undefined, lifetime: string | undefined, before: MachineCodexShown | undefined): Promise<boolean | null> {
-  const now = await machineCodexNow(pane.pane_id);
+async function codexNow(pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived, typed = false): Promise<boolean | null> {
+  const now = await machineCodexNow(pane.pane_id), before = arrived.codex;
   if (now === null) return false;
-  const named = target !== undefined ? sessionBinding({ ...pane, agent_session: machineCodexSession(now) }, lifetime) === target : now.process === before?.process && now.thread === before.thread;
-  return named || (now.thread === null && now.process === before?.process ? null : false);
+  if (!typed) arrived.beginning = now.fresh || now.thread === null;
+  const told = now.thread !== null, same = now.process === before?.process;
+  if (target !== undefined) return sessionBinding({ ...pane, agent_session: machineCodexSession(now) }, lifetime) === target || (!told && same ? null : false);
+  if (typed) return same && (now.thread === before.thread || before.thread === null) || (!told && same ? null : false);
+  // a page that shows a conversation names it ("codex-target-all"): one that names none showed none. A new Codex is
+  // named here a moment before the page hears of it, and what nothing was said in is no other conversation
+  if (!now.fresh && (told || !same || before.thread !== null)) {
+    if (!told && same) return null;
+    throw new HerdrError("agent_not_ready", UNNAMED_MESSAGE);
+  }
+  arrived.codex = now;
+  return true;
 }
 
 const CODEX: MachineAgent = {
   name: "Codex", boxTaken: codexBoxTaken,
-  same: async (pane, target, lifetime, arrived) => {
-    // a page that shows a conversation names it ("codex-target-all"): one that names none showed none, and one is known since
-    if (target === undefined && arrived.codex?.thread != null) throw new HerdrError("agent_not_ready", UNNAMED_MESSAGE);
-    return await codexNow(pane, target, lifetime, arrived.codex).catch(() => null);
-  },
+  same: (pane, target, lifetime, arrived) => codexNow(pane, target, lifetime, arrived).catch((error: unknown) => { if (error instanceof HerdrError && error.message === UNNAMED_MESSAGE) throw error; return null; }),
   // the answer is not on the screen yet, so what does not tell the conversation then is no switch, and one told only now began with the message
   still: async (pane, target, lifetime, arrived) => {
-    const now = await codexNow(pane, target, lifetime, arrived.codex).catch(() => undefined);
-    if (now === undefined) return null;
-    const seen = machineCodexSeen(pane.pane_id);
-    return now ?? true ? true : target === undefined && arrived.codex?.thread === null && seen?.process === arrived.codex.process;
+    const now = await codexNow(pane, target, lifetime, arrived, true).catch(() => undefined);
+    return now === undefined ? null : now ?? true;
   },
+  // a Codex that is still starting takes some 2 s to take its first message
+  began: async (paneId, text, arrived) => arrived.beginning === true && await machineCodexBegan(paneId, text),
 };
 
 const AGENTS: Readonly<Record<string, MachineAgent>> = {
@@ -165,8 +173,8 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
     return refused === null;
   };
   const unsure = (why: string): HerdrError => { send.uncertain(); return new HerdrError("submit_changed", why); };
-  const sentAt = Date.now();
-  try { await inputController.promptAgent(send.writer(), paneId, closeMention(closeBackslash(pane.agent ?? null, text)), guard, confirm); }
+  const sentAt = Date.now(), typed = closeMention(closeBackslash(pane.agent ?? null, text));
+  try { await inputController.promptAgent(send.writer(), paneId, typed, guard, confirm); }
   catch (error) {
     if (refused) throw refused;
     // a send dropped after a wait (input_draft) is answered by the core here, while the machine may still type it (hc 0.1.23)
@@ -179,6 +187,6 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   noteSubmitted(paneId, text, command, sentAt);
   const still = LEAVES.test(text) || await agent.still(pane, target, send.lifetime(), send.arrived);
   if (!still) throw unsure(still === null ? MACHINE_UNCONFIRMED_MESSAGE : MACHINE_SWITCHED_MESSAGE);
-  if (held) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
+  if (held && await agent.began?.(paneId, typed, send.arrived) !== true) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
   return true;
 }

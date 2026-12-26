@@ -265,7 +265,7 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
         const text = await (hcMachine() !== null ? agyStartScreen : bottomViewport)(paneId);
         const screen = startScreenMetadata("codex-transcript", text);
         if (error.message === "no_session_path" && (screen.model !== null || hcMachine() !== null) && !isAgentBusy(pane.agent_status)) {
-          const fresh = hcMachine() !== null ? await machineCodexFresh(paneId, text)
+          const fresh = hcMachine() !== null ? await machineCodexFresh(paneId)
             : await codexFreshSession(paneId, [pane.cwd ?? "", pane.foreground_cwd ?? ""], codexHome, text);
           if (fresh !== null) return await notBegun("codex-transcript", fresh, screen);
         }

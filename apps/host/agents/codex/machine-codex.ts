@@ -1,5 +1,5 @@
 import { realpathSync } from "node:fs";
-import { appendFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, join, posix } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
 import { OVIS_CODEX_SOURCE } from "../../../../packages/protocol/live-session.ts";
@@ -12,23 +12,19 @@ import { coreConnection, hcMachine } from "../../herdr-core/runtime.ts";
 import { paneRead } from "../../herdr/client.ts";
 import { ConversationUnavailable } from "../common/conversation-shared.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
-import { matchCodexTranscript, matchShortCodexAnswers } from "./codex.ts";
-import { record, UUID } from "./codex-transcript-parser.ts";
+import { parseCodexTranscript, record, UUID } from "./codex-transcript-parser.ts";
 import { interactiveCodexRollout, ROLLOUT_NAME } from "./codex-rollout-paths.ts";
-import { orWithoutTip, tipStripped } from "./tip/codex-tip.ts";
 
 /**
  * The conversation of a Codex on another machine of the core, where nothing of Ovis runs: that machine's `/bin/sh` reads
  * its files through this PC's core (`machine.exec`), as its user. No process there tells it: the rollouts are held by the
- * app server every Codex of a home shares. So its screen tells it: the thread its status line names, where Codex is set
- * to show it (`thread-id` in `tui.status_line`), else, as for such a Codex here (codex.ts), the one rollout written since
- * that Codex started whose answers it shows. Where not exactly one does, Chat shows the terminal's text. Linux only, as the process is read from /proc.
+ * app server every Codex of a home shares. So its status line tells it, where Codex is set to show the thread
+ * (`thread-id` in `tui.status_line`). Where it does not, Chat shows the terminal's text: what was said there proves
+ * nothing. Linux only, as the process is read from /proc.
  */
 type Core = Pick<HcConnection, "call">;
 
-/** The end of a rollout its answers are looked for in, and the most rollouts weighed; and the most one look sends, under hc's 8 MB for one call. */
-const TAIL_BYTES = 256 * 1024;
-const MOST = 16;
+/** The most one look sends, under hc's 8 MB for one call. */
 const LOOK_BYTES = 6_000_000;
 const CHUNK_BYTES = 6_000_000;
 const OVERLAP_BYTES = 1024;
@@ -36,39 +32,31 @@ const LOOK_SECONDS = 10;
 const READ_SECONDS = 20;
 /** hc runs 16 at once on a machine, for everyone: what no message waits for takes no more of them than this. */
 const BACKGROUND_EXECS = 4;
-/** How long the same screen is not asked about again where it told no conversation: its rollout may be written a moment later. */
+/** How long the first message of a conversation is looked for in its rollout. */
+const BEGAN_MS = 4_000;
 /** The longest between two looks at a terminal for a menu in it to keep the conversation's name. */
 const KEPT_MS = 10_000;
-const UNTOLD_MS = 5_000;
 
 /**
- * `$1` Codex's pid, `$2` the most of a rollout's end to send, `$3` the most rollouts weighed, `$4` the thread its screen
- * names (or `-`), `$5` the most bytes to send in all, then the rollouts known already (device:inode:size). Prints, each
- * NUL-terminated, the process's start, its arguments, how many rollouts follow, and for each its path, device:inode,
- * size, header line and end: `=` for both of a known one, `!` for one that no longer fits, which the next look gets.
- * The rollouts are those of the named thread, else the conversations written since the process started and those its
- * arguments name, newest first; then, without their ends, all that those go on from.
+ * `$1` Codex's pid, `$2` the thread its screen names (or `-`), `$3` the most bytes to send in all, then the rollouts known
+ * already (device:inode). Prints, each NUL-terminated, the process's start, its arguments, whether its
+ * environment told its home (1 or 0), how many rollouts follow, and for each its path, device:inode and header line: `=` for that of a known one, `!` for one that no longer fits,
+ * which the next look gets. The rollouts are those of the named thread, newest first, then all that those go on from.
  */
-const LOOK_SH = `p=$1 end=$2 most=$3 told=$4 left=$5; shift 5; known=" $* "
+const LOOK_SH = `p=$1 told=$2 left=$3; shift 3; known=" $* "
 born() { sed 's/.*) //' "/proc/$p/stat" | cut -d ' ' -f 20; }
 start=$(born) && [ -n "$start" ] || exit 3
 args=$(tr '\\000' '\\n' < "/proc/$p/cmdline") || exit 3
-home=$(tr '\\000' '\\n' < "/proc/$p/environ" | sed -n 's/^CODEX_HOME=//p' | head -n 1)
+sure=1; vars=$(tr '\\000' '\\n' < "/proc/$p/environ") || sure=0
+home=$(printf '%s\\n' "$vars" | sed -n 's/^CODEX_HOME=//p' | head -n 1)
 case $home in "") home=$HOME/.codex ;; /*) ;; *) exit 4 ;; esac
 store=$(cd -P "$home/sessions" 2>/dev/null && pwd) || store=
-up=$(cut -d . -f 1 /proc/uptime) hz=$(getconf CLK_TCK) || exit 3
 uuid='[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 head1() { head -n 1 "$1" | head -c 262144 | tr -d '\\000'; }
 named() { find "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
-main() { [ -s "$1" ] && ! head1 "$1" | grep -Eq '"(parent_thread_id|agent_role)":"|"source":([{]"(subagent|custom|internal)"|"(exec|mcp|unknown)")|"thread_source":"[^u]'; }
 files= bases=
 if [ -n "$store" ]; then
-  if [ "$told" != - ]; then files=$(named "$told")
-  else
-    files=$({ printf '%s\\n' "$args" | grep -Eix "$uuid" | sort -u | head -n 2 | while read -r id; do named "$id"; done
-      find "$store" -type f -name 'rollout-*.jsonl' -mmin "-$(((up - start / hz) / 60 + 2))" -exec ls -t {} + | head -n 400; } | awk 'NF && !seen[$0]++' \\
-      | { n=0; while [ "$n" -lt "$most" ] && IFS= read -r f; do main "$f" && printf '%s\\n' "$f" && n=$((n + 1)); done; })
-  fi
+  [ "$told" = - ] || files=$(named "$told")
   todo=$files depth=0
   while [ -n "$todo" ] && [ "$depth" -lt 32 ]; do
     ids=$(printf '%s\\n' "$todo" | while IFS= read -r f; do head1 "$f" | grep -Eo '"history_base":[{][^}]*' | grep -Eo "\\"thread_id\\":\\"$uuid" | cut -d '"' -f 4; done | sort -u)
@@ -77,23 +65,16 @@ if [ -n "$store" ]; then
   done
 fi
 [ "$(born)" = "$start" ] || exit 3
-printf '%s\\000%s\\000%s\\000' "$(cat /proc/sys/kernel/random/boot_id):$start" "$args" "$(printf '%s\\n%s\\n' "$files" "$bases" | grep -c .)"
-{ printf '%s\\n' "$files" | sed 's/^/+/'; printf '%s\\n' "$bases" | sed 's/^/-/'; } | while IFS= read -r line; do
-  f=\${line#?} want=$end
+printf '%s\\000%s\\000%s\\000%s\\000' "$(cat /proc/sys/kernel/random/boot_id):$start" "$args" "$sure" "$(printf '%s\\n%s\\n' "$files" "$bases" | grep -c .)"
+printf '%s\\n%s\\n' "$files" "$bases" | while IFS= read -r f; do
   [ -n "$f" ] || continue
-  case $line in -*) want=0 ;; esac
-  [ "$told" = - ] || want=0
-  is=$(stat -c %d:%i:%s -- "$f") || is=0:0:0
-  size=\${is##*:}
-  printf '%s\\000%s\\000%s\\000' "$f" "\${is%:*}" "$size"
-  case $known in *" $is:$want "*) printf '=\\000=\\000'; continue ;; esac
-  [ "$want" -le "$size" ] || want=$size
-  need=$(($(head1 "$f" | wc -c) + want))
-  if [ "$need" -gt "$left" ]; then printf '!\\000!\\000'; continue; fi
+  is=$(stat -c %d:%i -- "$f") || is=0:0
+  printf '%s\\000%s\\000' "$f" "$is"
+  case $known in *" $is "*) printf '=\\000'; continue ;; esac
+  need=$(head1 "$f" | wc -c)
+  if [ "$need" -gt "$left" ]; then printf '!\\000'; continue; fi
   left=$((left - need))
   head1 "$f"; printf '\\000'
-  [ "$want" -eq 0 ] || tail -c "$want" "$f" | tr -d '\\000'
-  printf '\\000'
 done`;
 
 /** `$1` a rollout, `$2` its device:inode, `$3` where to go on from, `$4` the most to send. Prints its size and the offset, each NUL-terminated, and the bytes. */
@@ -104,8 +85,7 @@ size=$(stat -L -c %s /dev/fd/3) from=$3
 printf '%s\\000%s\\000' "$size" "$from"
 tail -c "+$((from + 1))" <&3 | head -c "$4"`;
 
-/** `end`: how much of its end was asked for, none of one that is only gone on from. */
-interface Rollout { path: string; identity: string; size: number; header: string; tail: string; end: number }
+interface Rollout { path: string; identity: string; header: string }
 interface Copy { identity: string; length: number; end: Buffer }
 
 interface Front { pid: number; screen: string }
@@ -113,12 +93,13 @@ interface Front { pid: number; screen: string }
 export interface MachineCodex {
   /** The process in front, by its pid and start. */
   readonly process: string;
-  readonly args: string[];
   /** The conversation the screen shows; null where it does not tell. */
   readonly thread: string | null;
   /** Its rollout; null also for a conversation Codex has not written yet. */
   readonly rollout: Rollout | null;
   readonly rollouts: readonly Rollout[];
+  /** Nothing was said in it yet: a thread Codex has not written, or, where none is named, a start screen nobody used. */
+  readonly fresh: boolean;
 }
 
 /**
@@ -134,27 +115,10 @@ export function codexStatusThread(screen: string): string | null {
 }
 
 const sideInFront = (screen: string): boolean => codexSidebarVisible(screen) || codexChatInFront(screen) === "side";
+const statusThread = (screen: string): string | null => sideInFront(screen) ? null : codexStatusThread(screen);
 const threadOf = (rollout: Rollout): string => ROLLOUT_NAME.exec(posix.basename(rollout.path))![1]!.toLowerCase();
 
-async function shown(screen: string, rollouts: readonly Rollout[]): Promise<Rollout | null> {
-  const candidates: { path: string; cut: boolean; text: string }[] = [], threads = new Map<string, (typeof candidates)[number]>();
-  for (const rollout of rollouts) {
-    if (rollout.end === 0) continue;
-    const cut = rollout.size > Buffer.byteLength(rollout.tail), thread = threadOf(rollout), newer = threads.get(thread);
-    // the first line of a cut end is the rest of one
-    const text = cut ? rollout.tail.slice(rollout.tail.indexOf("\n") + 1) : rollout.tail;
-    // Codex goes on in another file after a step back, and its screen may still show what the older one holds: one conversation, by its newest
-    if (newer !== undefined) { newer.text = `${text}\n${newer.text}`; newer.cut ||= cut; continue; }
-    const one = { path: rollout.path, cut, text };
-    threads.set(thread, one);
-    candidates.push(one);
-  }
-  const path = await orWithoutTip(screen, (text) => matchCodexTranscript(text, candidates) ?? matchShortCodexAnswers(text, candidates),
-    async (text) => tipStripped(text, candidates));
-  return rollouts.find((rollout) => rollout.path === path) ?? null;
-}
-
-const baseOf = (rollout: Rollout): string => string(record(record(record(JSON.parse(rollout.header)).payload).history_base).thread_id).toLowerCase();
+const baseOf = (rollout: Rollout): string => string(record(record(header(rollout)?.["payload"]).history_base).thread_id).toLowerCase();
 
 export class MachineCodexes {
   private readonly known = new Map<string, Rollout[]>();
@@ -165,7 +129,7 @@ export class MachineCodexes {
   private closed = false;
   private running = 0;
   private readonly queued: (() => void)[] = [];
-  private readonly last = new Map<string, MachineCodexShown & { told: string | null; pid: number; screen: string; at: number; looked: number }>();
+  private readonly last = new Map<string, MachineCodexShown & { pid: number; looked: number }>();
   private readonly glances = new Map<string, Promise<MachineCodexShown | null>>();
   constructor(private readonly home: string, private readonly screen: (terminal: string) => Promise<string>) {}
 
@@ -184,11 +148,7 @@ export class MachineCodexes {
     if (now !== undefined) return now;
     const run = (async () => {
       const front = await this.front(hc, terminal), last = this.last.get(terminal);
-      if (front !== null && last?.pid === front.pid) {
-        const told = sideInFront(front.screen) ? null : codexStatusThread(front.screen);
-        if (told !== null) return this.note(terminal, { process: last.process, thread: told }, front);
-        if (last.screen === front.screen && Date.now() - last.at < UNTOLD_MS) { last.looked = Date.now(); return last; }
-      }
+      if (front !== null && last?.pid === front.pid) return this.note(terminal, { process: last.process, thread: statusThread(front.screen) }, front);
       return await this.ask(hc, terminal, front, false) && this.seen(terminal)!;
     })().finally(() => this.glances.delete(terminal));
     this.glances.set(terminal, run);
@@ -199,7 +159,7 @@ export class MachineCodexes {
     const before = this.last.get(terminal);
     // only while it is looked at: another conversation may have been opened, with a menu of its own, when nobody did
     const kept = before?.process === process && !codexBoxShown(front.screen) && Date.now() - before.looked < KEPT_MS ? before.thread : null;
-    const now = { process, thread: told ?? kept, told, ...front, at: Date.now(), looked: Date.now() };
+    const now = { process, thread: told ?? kept, pid: front.pid, looked: Date.now() };
     this.last.delete(terminal);
     this.last.set(terminal, now);
     if (this.last.size > 256) this.last.delete(this.last.keys().next().value!);
@@ -223,29 +183,46 @@ export class MachineCodexes {
 
   private async ask(hc: Core, terminal: string, front: Front | null, first: boolean): Promise<MachineCodex | null> {
     if (front === null) return null;
-    const { pid, screen } = front, told = codexStatusThread(screen);
+    const { pid, screen } = front, thread = statusThread(screen);
     const known = this.known.get(terminal) ?? [];
-    const asked = [String(pid), String(TAIL_BYTES), String(MOST), told ?? "-", String(LOOK_BYTES), ...known.map((one) => `${one.identity}:${one.size}:${one.end}`)];
+    const asked = [String(pid), thread ?? "-", String(LOOK_BYTES), ...known.map((one) => one.identity)];
     const facts = (await this.exec(hc, LOOK_SH, asked, LOOK_SECONDS, first)).toString("utf8").split("\0");
-    const [started, args, count] = facts;
-    if (started === undefined || args === undefined || count === undefined || facts.length !== 4 + Number(count) * 5) throw new ConversationUnavailable("no_session_path");
-    let unsent = false;
+    const [started, args, sure, count] = facts;
+    if (started === undefined || args === undefined || count === undefined || facts.length !== 5 + Number(count) * 3) throw new ConversationUnavailable("no_session_path");
     const all = Array.from({ length: Number(count) }, (_, at): Rollout[] => {
-      const [path, identity, size, header, tail] = facts.slice(3 + at * 5, 8 + at * 5) as [string, string, string, string, string];
-      if (header === "=" && tail === "=") return known.filter((one) => one.identity === identity && one.size === Number(size) && one.path === path);
-      if (header === "!") { unsent = true; return []; }
-      return [{ path, identity, size: Number(size), header, tail, end: tail === "" ? 0 : TAIL_BYTES }];
+      const [path, identity, sent] = facts.slice(4 + at * 3, 7 + at * 3) as [string, string, string];
+      const header = sent === "=" ? known.find((one) => one.identity === identity)?.header : sent;
+      return header === undefined || header === "!" ? [] : [{ path, identity, header }];
     }).flat();
     const rollouts = all.filter((one) => ROLLOUT_NAME.test(posix.basename(one.path)) && interactive(one));
     this.known.delete(terminal);
-    this.known.set(terminal, all);
+    // a header still being written is asked for again
+    this.known.set(terminal, all.filter((one) => header(one) !== null));
     if (this.known.size > 64) this.known.delete(this.known.keys().next().value!);
-    const side = sideInFront(screen);
-    // one of those not sent yet may be the one shown, or show the same
-    const rollout = side || (unsent && told === null) ? null : told === null ? await shown(screen, rollouts) : rollouts.find((one) => threadOf(one) === told) ?? null;
-    const found = { process: `${pid}:${started}`, args: args.split("\n").filter(Boolean), thread: side ? null : told ?? (rollout && threadOf(rollout)), rollout, rollouts };
+    const rollout = rollouts.find((one) => threadOf(one) === thread) ?? null;
+    const words = args.split("\n"), fresh = Number(count) === 0
+      && (thread !== null ? sure === "1" : codexStartScreenUnused(screen) && !words.some((word) => word === "resume" || word === "fork"));
+    const found = { process: `${pid}:${started}`, thread, rollout, rollouts, fresh };
     this.note(terminal, { process: found.process, thread: found.thread }, front);
     return found;
+  }
+
+  /** The conversation the terminal shows, as a file here. */
+  async transcript(hc: Core, terminal: string): Promise<string> {
+    const codex = await this.look(hc, terminal);
+    if (codex === null || codex.rollout === null) throw new ConversationUnavailable("no_session_path");
+    return await this.copy(hc, codex, codex.rollout);
+  }
+
+  /** Whether `text` is all that was ever asked in it. Codex writes a conversation some time after its first message. */
+  async began(hc: Core, terminal: string, text: string, within = BEGAN_MS): Promise<boolean> {
+    const words = (said: string) => said.replace(/\s+/g, " ").trim();
+    for (const end = Date.now() + within; Date.now() < end; await Bun.sleep(300)) {
+      const written = await this.transcript(hc, terminal).then((path) => readFile(path, "utf8"), () => "");
+      const asked = parseCodexTranscript(written, Infinity).filter((turn) => turn.role === "user");
+      if (asked.length > 0) return asked.length === 1 && words(asked[0]!.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")) === words(text);
+    }
+    return false;
   }
 
   /** The copy here of a rollout, brought up to date, with all it goes on from. */
@@ -317,9 +294,14 @@ export class MachineCodexes {
 
 const string = (value: unknown): string => typeof value === "string" ? value : "";
 
-function interactive(rollout: Rollout): boolean {
-  try { return interactiveCodexRollout(record(JSON.parse(rollout.header)).payload, basename(rollout.path)); } catch { return false; }
+function header(rollout: Rollout): Record<string, unknown> | null {
+  try { return record(JSON.parse(rollout.header)); } catch { return null; }
 }
+
+const interactive = (rollout: Rollout): boolean => {
+  const payload = header(rollout)?.["payload"];
+  return payload !== undefined && interactiveCodexRollout(payload, basename(rollout.path));
+};
 
 async function exec(hc: Core, script: string, args: string[], seconds: number): Promise<Buffer> {
   const ran = await hc.call("machine.exec", { argv: ["/bin/sh", "-c", script, "ovis-codex", ...args], env: { LC_ALL: "C" }, timeout: seconds }, seconds * 1000 + 1000);
@@ -357,19 +339,20 @@ export async function machineCodexPane(pane: PaneInfo): Promise<PaneInfo> {
 }
 
 /** Asked of the machine now. Null where no process is in front; throws where it does not say. */
-export const machineCodexNow = (paneId: string): Promise<MachineCodexShown | null> => own().look(coreConnection(), paneId, true);
+export const machineCodexNow = (paneId: string): Promise<MachineCodexShown & Pick<MachineCodex, "fresh"> | null> => own().look(coreConnection(), paneId, true);
 
 /** The rollout of the Codex in terminal `paneId` of the machine this server shows (hcMachine), as a file here. */
 export async function machineCodexTranscript(paneId: string): Promise<{ path: string; codexHome: string }> {
-  const codex = await own().look(coreConnection(), paneId);
-  if (codex === null || codex.rollout === null) throw new ConversationUnavailable("no_session_path");
-  return { path: await own().copy(coreConnection(), codex, codex.rollout), codexHome: own().codexHome };
+  return { path: await own().transcript(coreConnection(), paneId), codexHome: own().codexHome };
 }
 
+/** Whether `text` is all that was ever asked in the conversation terminal `paneId` shows. */
+export const machineCodexBegan = (paneId: string, text: string): Promise<boolean> => own().began(coreConnection(), paneId, text);
+
 /** A Codex there whose conversation is not written yet: the one its status line names, else a start screen nobody used. */
-export async function machineCodexFresh(paneId: string, screen: string): Promise<string | null> {
+export async function machineCodexFresh(paneId: string): Promise<string | null> {
   const codex = await own().look(coreConnection(), paneId).catch(() => null);
   if (codex === null || codex.rollout !== null) return null;
   if (codex.thread !== null) return `unwritten:codex:${codex.thread}`;
-  return !codexStartScreenUnused(screen) || codex.args.some((word) => word === "resume" || word === "fork") ? null : `unwritten:codex:${paneId}:${codex.process}`;
+  return codex.fresh ? `unwritten:codex:${paneId}:${codex.process}` : null;
 }

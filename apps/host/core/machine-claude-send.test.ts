@@ -233,9 +233,9 @@ describe("to a Codex", () => {
   const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
   const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
   const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
-  const shows = (thread: string | null, process = "7:1") => ({ process, thread });
+  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh });
   const target = (thread: string, process?: string) => sessionBinding({ ...codex, agent_session: machineCodex.machineCodexSession(shows(thread, process)) }, "life")!;
-  let now: machineCodex.MachineCodexShown | null | Error, seen: machineCodex.MachineCodexShown | undefined;
+  let now: ReturnType<typeof shows> | null | Error, seen: machineCodex.MachineCodexShown | undefined;
   beforeEach(() => {
     now = shows("A");
     screen = EMPTY;
@@ -265,12 +265,49 @@ describe("to a Codex", () => {
 
   it("goes without a name only where none is told, a command too", async () => {
     // the page showed no conversation, and one was opened there since
-    expect([await say({}, shows("A")), await say({}, shows(null)), await say({}, undefined)]).toEqual(["agent_not_ready", "pending_target_changed", "pending_target_changed"]);
+    expect([await say({}, shows("A")), await say({}, shows(null)), await say({}, undefined)]).toEqual(["agent_not_ready", "agent_not_ready", "agent_not_ready"]);
     now = shows(null);
     expect(await say({}, shows(null))).toBe(true);
     now = shows("A");
     expect([await say({ expected_target: target("A") }, shows("B"), "/compact"), await say({}, shows("A"), "/compact")]).toEqual([true, "agent_not_ready"]);
     expect(typed).toEqual(["hello", "/compact"]);
+  });
+
+  it("goes without a name to a new one, which is named here before the page hears of it", async () => {
+    for (const arrived of [undefined, shows(null), shows("A")]) {
+      for (const thread of [null, "A"]) {
+        now = shows(thread, "7:1", true);
+        afterwards = () => { now = shows("A"); };
+        expect([await say({}, arrived), unsure]).toEqual([true, 0]);
+      }
+    }
+    // begun by somebody else as this was typed, in another Codex or another conversation
+    for (const [at, after] of [shows("A", "8:1"), shows("B")].entries()) {
+      now = shows("A", "7:1", true);
+      afterwards = () => { now = after; };
+      expect([await say({}, shows("A")), unsure]).toEqual(["submit_changed", at + 1]);
+    }
+    // another one than the page named, new or not
+    now = shows("B", "7:1", true);
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe("pending_target_changed");
+  });
+
+  it("is sure of a slow first message once it is all its conversation holds, and of no other slow one", async () => {
+    const clock = spyOn(performance, "now"), began = spyOn(machineCodex, "machineCodexBegan");
+    restore.unshift(() => clock.mockRestore(), () => began.mockRestore());
+    const slowly = (before: ReturnType<typeof shows>, proved: boolean) => {
+      let time = 0;
+      clock.mockImplementation(() => time);
+      began.mockImplementation(async () => proved);
+      now = before;
+      afterwards = () => { time = 2_000; now = shows("A"); };
+    };
+    slowly(shows(null, "7:1", true), true);
+    expect([await say({}, undefined), unsure]).toEqual([true, 0]);
+    slowly(shows("A", "7:1", true), false);
+    expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 1]);
+    slowly(shows("A"), true);
+    expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 2]);
   });
 
   it("types nothing over a draft or into a list of Codex's own", async () => {

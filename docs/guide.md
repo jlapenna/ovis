@@ -788,7 +788,7 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
   machine has `/bin/sh`, and of Antigravity and Codex where it is Linux too: Ovis keeps a private copy of
   the conversation on this PC while it runs. A message sent while the agent works goes to it at once, and
   none can be held for later. Antigravity's Chat needs `sqlite3` or `python3` there. Codex's conversation is
-  told by its screen, surest with `thread-id` in its `tui.status_line`; while the screen does not tell it, Chat
+  told by its status line, which needs `thread-id` in its `tui.status_line` (`/statusline`); without it, Chat
   shows the terminal's text.
   Other agents use Terminal there. Diffs, git, file search and editing are not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
 
