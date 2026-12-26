@@ -233,7 +233,7 @@ describe("to a Codex", () => {
   const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
   const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
   const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
-  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh, unsaid: fresh, now: 1, rollout: null });
+  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh, unsaid: fresh, queued: false, now: 1, rollout: null });
   const target = (thread: string, process?: string) => sessionBinding({ ...codex, agent_session: machineCodex.machineCodexSession(shows(thread, process)) }, "life")!;
   let now: ReturnType<typeof shows> | null | Error, seen: machineCodex.MachineCodexShown | undefined;
   beforeEach(() => {
@@ -309,9 +309,12 @@ describe("to a Codex", () => {
     expect(recorded.mock.calls.map(([, , was]) => was.thread)).toEqual([null, "A"]);
     slowly(shows("A"), true);
     expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual([true, 1]);
+    // one that waits there could be the same
+    slowly({ ...shows("A"), queued: true }, true);
+    expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 2]);
     // neither named nor new: nothing would tell which it was
     slowly(shows(null), true);
-    expect([await say({}, shows(null)), unsure]).toEqual(["submit_changed", 2]);
+    expect([await say({}, shows(null)), unsure]).toEqual(["submit_changed", 3]);
   });
 
   it("types nothing over a draft or into a list of Codex's own", async () => {

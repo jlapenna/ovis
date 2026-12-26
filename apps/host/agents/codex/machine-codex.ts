@@ -111,6 +111,8 @@ export interface MachineCodex {
   readonly fresh: boolean;
   /** Neither the screen nor a rollout holds anything said in it: a new one, or one the screen does not name. */
   readonly unsaid: boolean;
+  /** The screen shows a message Codex took and has not written down. */
+  readonly queued: boolean;
   /** When it was looked at, by that machine's clock. */
   readonly now: number;
 }
@@ -223,7 +225,7 @@ export class MachineCodexes {
     const rollout = rollouts.find((one) => threadOf(one) === thread) ?? null;
     const words = args.split("\n"), unsaid = Number(count) === 0 && !answered(screen) && !words.some((word) => word === "--remote" || word.startsWith("--remote="));
     const fresh = unsaid && (thread !== null ? sure === "1" : codexStartScreenUnused(screen) && !words.some((word) => word === "resume" || word === "fork"));
-    const found = { process: `${pid}:${started}`, thread, rollout, rollouts, fresh, unsaid, now: Number(now) * 1000 };
+    const found = { process: `${pid}:${started}`, thread, rollout, rollouts, fresh, unsaid, queued: /^\s+↳\s/mu.test(screen), now: Number(now) * 1000 };
     this.note(terminal, { process: found.process, thread: found.thread }, front);
     return found;
   }
@@ -375,7 +377,7 @@ export async function machineCodexPane(pane: PaneInfo): Promise<PaneInfo> {
 }
 
 /** Asked of the machine now. Null where no process is in front; throws where it does not say. */
-export const machineCodexNow = (paneId: string): Promise<MachineCodexShown & Pick<MachineCodex, "fresh" | "unsaid" | "now" | "rollout"> | null> => own().look(coreConnection(), paneId, true);
+export const machineCodexNow = (paneId: string): Promise<MachineCodexShown & Pick<MachineCodex, "fresh" | "unsaid" | "queued" | "now" | "rollout"> | null> => own().look(coreConnection(), paneId, true);
 
 /** The rollout of the Codex in terminal `paneId` of the machine this server shows (hcMachine), as a file here. */
 export async function machineCodexTranscript(paneId: string): Promise<{ path: string; codexHome: string }> {

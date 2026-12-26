@@ -86,7 +86,8 @@ const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived)
 async function codexNow(pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived, typed = false): Promise<boolean | null> {
   const now = await machineCodexNow(pane.pane_id), before = arrived.codex;
   if (now === null) return false;
-  if (!typed) arrived.before = now.thread !== null || now.unsaid ? now : undefined;
+  // one that waits in Codex could be the same text, written down later
+  if (!typed) arrived.before = !now.queued && (now.thread !== null || now.unsaid) ? now : undefined;
   const told = now.thread !== null, same = now.process === before?.process;
   if (target !== undefined) return sessionBinding({ ...pane, agent_session: machineCodexSession(now) }, lifetime) === target || (!told && same ? null : false);
   if (typed) return same && (now.thread === before.thread || before.thread === null) || (!told && same ? null : false);

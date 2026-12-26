@@ -129,6 +129,14 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect([await recorded("Go on", { rollout }), await recorded("Go off", { rollout }), await recorded("Go on")]).toEqual([true, false, false]);
   });
 
+  it("tells whether a message waits in Codex", async () => {
+    write(A, LAMPS);
+    shown = screen("ok", A);
+    expect((await codexes.look(hc, "t1"))!.queued).toBe(false);
+    shown = screen("ok\n\n• Queued follow-up inputs\n  ↳ Go on", A);
+    expect((await codexes.look(hc, "t1"))!.queued).toBe(true);
+  });
+
   it("takes a rollout for no other one whose inode it has now", async () => {
     write(A, LAMPS);
     shown = screen("ok", A);
