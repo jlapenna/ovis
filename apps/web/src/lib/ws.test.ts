@@ -3460,6 +3460,18 @@ it.each([[], ["submit"], ["submit", "agent-only"]].map((features) => ({ features
   expect(submissions(socket)).toEqual([]);
 });
 
+it.each([true, false])("names the conversation with a command only to a PC that takes it there (codex-target-all %s)", async (all) => {
+  using client = testClient();
+  const socket = openSocket(client, ["submit", "agent-only", "session-target", ...(all ? ["codex-target-all"] : [])]);
+  const frame = socket.nextFrame("submit");
+  const sent = client.submit("w1:p1", "/compact", "/compact", false, "immediate", undefined, false, undefined, undefined, false, false,
+    undefined, undefined, { expectedTarget: "selected", current: () => true, whereAllTaken: true });
+  const { id, expected_target } = await frame as { id: number; expected_target?: string };
+  expect(expected_target).toBe(all ? "selected" : undefined);
+  socket.receive({ type: "submit-result", id, pane_id: "w1:p1", ok: true });
+  expect(await sent).toMatchObject({ ok: true });
+});
+
 it.each(["queue", "hold", { queueAgent: "claude" }] as const)("negotiates the selection guard for %s separately from immediate delivery", async delivery => {
   using client = testClient();
   const socket = openSocket(client);

@@ -190,17 +190,19 @@ export function useComposerSends(deps: ComposerSendsDeps) {
       const draftKey = pane === null ? null : composerDraftKey(paneStorageId(machineId, pane));
       const command = draftKey === null ? undefined : composerDrafts.commandKey(draftKey, text);
       let expectedTarget = clearDraft === undefined && !sendAnyway ? claudeTarget ?? undefined : undefined;
+      let whereAllTaken = false;
       if (agent === "opencode" && delivery !== "immediate") {
         if (!openCodeTarget) return submitNote("session_target_unsupported", "", agent);
         expectedTarget = openCodeTarget;
       }
       if (codexTarget !== null) {
         const message = composerMessage(text);
-        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway && (socket?.codexTargetAll?.() === true || isPlainCodexText(message, codexTextPaths) || /^\/plan\s*$/u.test(message)))) {
+        if (delivery !== "immediate" || (clearDraft === undefined && !sendAnyway)) {
           expectedTarget = codexTarget;
+          whereAllTaken = delivery === "immediate" && !isPlainCodexText(message, codexTextPaths) && !/^\/plan\s*$/u.test(message);
         }
       }
-      const selection = selected ? { expectedTarget, current, openCode: agent === "opencode" } : undefined;
+      const selection = selected ? { expectedTarget, current, openCode: agent === "opencode", ...(whereAllTaken ? { whereAllTaken } : {}) } : undefined;
       const claimed = draftKey === null ? undefined : composerDrafts.sendOf(draftKey);
       const asked = draftKey === null || claimed === undefined ? undefined : () => composerDrafts.holds(draftKey, claimed);
       const result = submitComposerMessage(text, delivery, delivery === "immediate" ? clearDraft : undefined, sendAnyway, undefined, undefined, agentOnly, hold, command, selection, undefined, asked);

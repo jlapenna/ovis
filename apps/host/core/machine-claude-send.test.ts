@@ -265,11 +265,11 @@ describe("to a Codex", () => {
 
   it("goes without a name only where none is told, a command too", async () => {
     // the page showed no conversation, and one was opened there since
-    expect([await say({}, shows("A")), await say({}, shows(null)), await say({}, undefined)]).toEqual(["pending_target_changed", "pending_target_changed", "pending_target_changed"]);
+    expect([await say({}, shows("A")), await say({}, shows(null)), await say({}, undefined)]).toEqual(["agent_not_ready", "pending_target_changed", "pending_target_changed"]);
     now = shows(null);
     expect(await say({}, shows(null))).toBe(true);
     now = shows("A");
-    expect([await say({ expected_target: target("A") }, shows("B"), "/compact"), await say({}, shows("A"), "/compact")]).toEqual([true, "pending_target_changed"]);
+    expect([await say({ expected_target: target("A") }, shows("B"), "/compact"), await say({}, shows("A"), "/compact")]).toEqual([true, "agent_not_ready"]);
     expect(typed).toEqual(["hello", "/compact"]);
   });
 

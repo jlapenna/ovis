@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, it } from "bun:test";
+import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
 import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -177,8 +177,19 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     await codexes.glance(hc, "t1");
     shown = ["  Select Model", "", "› 1. GPT-6.1 Sol   Strongest", "  2. GPT-6 Luna    Fast", "", "  enter select · esc back"].join("\n");
     expect([(await codexes.glance(hc, "t1"))!.thread, codexes.seen("t1")!.thread, (await codexes.look(hc, "t1", true))!.thread]).toEqual([A, A, null]);
+    // nobody looked for a while: another conversation may have been opened there meanwhile
+    const later = Date.now() + 60_000, clock = spyOn(Date, "now").mockImplementation(() => later);
+    try { expect((await codexes.glance(hc, "t1"))!.thread).toBeNull(); } finally { clock.mockRestore(); }
     shown = screen("ok");
     expect((await codexes.glance(hc, "t1"))!.thread).toBeNull();
+  });
+
+  it("is not crowded out by newer side chats", async () => {
+    write(A, LAMPS);
+    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
+    for (let at = 0; at < 20; at++) write(`01a0c7a1-56d9-7e20-9f08-${String(at).padStart(12, "0")}`, BREAD, { thread_source: "tui_side_chat" });
+    shown = screen(LAMPS);
+    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
   });
 
   it("stops a copy under way, and leaves none, once it is closed", async () => {

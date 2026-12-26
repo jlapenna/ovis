@@ -24,6 +24,7 @@ import { targetChanged } from "./pending-dispatch.ts";
 
 const holdMessage = (name: string) => `Ovis cannot keep a message for later for ${name} on another PC. Send it now: if it is working, it takes the message next.`;
 const commandMessage = (name: string) => `${name} is working, and Ovis cannot keep a command or a file mention for later on another PC. Send it when ${name} is done.`;
+const UNNAMED_MESSAGE = "Ovis did not say which Codex conversation this message is for; nothing was typed. Reload the page, then send it from the message box.";
 const MACHINE_SILENT_MESSAGE = "The other PC did not say which conversation is open in this terminal; nothing was typed. Send it again.";
 const boxMessage = (name: string) => `${name} shows no input box in the terminal, as under a menu or a question. Close it there, then send.`;
 /** The commands that change or end the conversation in the terminal themselves. */
@@ -89,7 +90,7 @@ const CODEX: MachineAgent = {
   name: "Codex", boxTaken: codexBoxTaken,
   same: async (pane, target, lifetime, arrived) => {
     // a page that shows a conversation names it ("codex-target-all"): one that names none showed none, and one is known since
-    if (target === undefined && arrived.codex?.thread != null) return false;
+    if (target === undefined && arrived.codex?.thread != null) throw new HerdrError("agent_not_ready", UNNAMED_MESSAGE);
     return await codexNow(pane, target, lifetime, arrived.codex).catch(() => null);
   },
   // the answer is not on the screen yet, so what does not tell the conversation then is no switch, and one told only now began with the message
@@ -154,13 +155,13 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   const command = prepareCommandSend(pane, text);
   if (command?.withheld) { noteSubmitted(paneId, text, command); return true; }
   const target = message.expected_target ?? message.pending_target;
-  let refused: unknown, wroteAt: number | null = null;
+  let refused: unknown, unnamed: unknown, wroteAt: number | null = null;
   const guard = (): boolean => { try { mayType(); wroteAt = performance.now(); return true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
-    const [conversation, taken] = await Promise.all([agent.same(pane, target, send.lifetime(), send.arrived), agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
+    const [conversation, taken] = await Promise.all([agent.same(pane, target, send.lifetime(), send.arrived).catch((error: unknown) => { unnamed = error; return false; }), agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
     // a menu can also hide what tells the conversation: it is what there is to close
-    refused = conversation === false ? targetChanged("machine-agent-changed")
-      : taken ?? (conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : null);
+    refused = unnamed ?? (conversation === false ? targetChanged("machine-agent-changed")
+      : taken ?? (conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : null));
     return refused === null;
   };
   const unsure = (why: string): HerdrError => { send.uncertain(); return new HerdrError("submit_changed", why); };

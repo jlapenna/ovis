@@ -24,6 +24,8 @@ export { backoffDelay, type CarrierNotice, type ConnectionState } from "./connec
 export interface SubmitSelection {
   openCode?: boolean;
   expectedTarget: string | undefined;
+  /** `expectedTarget` goes only to a PC that takes one with any message (`codex-target-all`), which is known once its features are. */
+  whereAllTaken?: boolean;
   current: () => boolean;
 }
 export type SubmitDelivery = "immediate" | "queue" | "hold" | { queueAgent: QueueAgent };
@@ -1002,9 +1004,6 @@ export class HerdrSocket {
 
   /** Whether this PC takes Send it and Take it back on a withheld Claude Enter (`withheld-enter`) */
   withheldEnter(): boolean { return this.conn.features.has("submit") && this.conn.features.has("withheld-enter"); }
-
-  /** This PC takes any message to a Codex with the conversation it is for, a command or a mention too (`codex-target-all`). */
-  codexTargetAll(): boolean { return this.conn.features.has("codex-target-all"); }
 
   /** The current host can send ordinary paths and inline command examples as Codex text. */
   codexTextPaths(): boolean { return this.connected && this.conn.features.has("codex-text-paths"); }

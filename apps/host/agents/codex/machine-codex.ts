@@ -13,8 +13,8 @@ import { paneRead } from "../../herdr/client.ts";
 import { ConversationUnavailable } from "../common/conversation-shared.ts";
 import { codexStartScreenUnused } from "../common/start-screen.ts";
 import { matchCodexTranscript, matchShortCodexAnswers } from "./codex.ts";
-import { interactiveCodexRollout, ROLLOUT_NAME } from "./codex-rollout-paths.ts";
 import { record, UUID } from "./codex-transcript-parser.ts";
+import { interactiveCodexRollout, ROLLOUT_NAME } from "./codex-rollout-paths.ts";
 import { orWithoutTip, tipStripped } from "./tip/codex-tip.ts";
 
 /**
@@ -37,6 +37,8 @@ const READ_SECONDS = 20;
 /** hc runs 16 at once on a machine, for everyone: what no message waits for takes no more of them than this. */
 const BACKGROUND_EXECS = 4;
 /** How long the same screen is not asked about again where it told no conversation: its rollout may be written a moment later. */
+/** The longest between two looks at a terminal for a menu in it to keep the conversation's name. */
+const KEPT_MS = 10_000;
 const UNTOLD_MS = 5_000;
 
 /**
@@ -58,7 +60,7 @@ up=$(cut -d . -f 1 /proc/uptime) hz=$(getconf CLK_TCK) || exit 3
 uuid='[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 head1() { head -n 1 "$1" | head -c 262144 | tr -d '\\000'; }
 named() { find "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
-main() { [ -s "$1" ] && ! head1 "$1" | grep -Eq '"(parent_thread_id|agent_role)":"|"source":([{]"subagent"|"(exec|mcp|unknown)")|"thread_source":"subagent"'; }
+main() { [ -s "$1" ] && ! head1 "$1" | grep -Eq '"(parent_thread_id|agent_role)":"|"source":([{]"(subagent|custom|internal)"|"(exec|mcp|unknown)")|"thread_source":"[^u]'; }
 files= bases=
 if [ -n "$store" ]; then
   if [ "$told" != - ]; then files=$(named "$told")
@@ -163,7 +165,7 @@ export class MachineCodexes {
   private closed = false;
   private running = 0;
   private readonly queued: (() => void)[] = [];
-  private readonly last = new Map<string, MachineCodexShown & { told: string | null; pid: number; screen: string; at: number }>();
+  private readonly last = new Map<string, MachineCodexShown & { told: string | null; pid: number; screen: string; at: number; looked: number }>();
   private readonly glances = new Map<string, Promise<MachineCodexShown | null>>();
   constructor(private readonly home: string, private readonly screen: (terminal: string) => Promise<string>) {}
 
@@ -185,7 +187,7 @@ export class MachineCodexes {
       if (front !== null && last?.pid === front.pid) {
         const told = sideInFront(front.screen) ? null : codexStatusThread(front.screen);
         if (told !== null) return this.note(terminal, { process: last.process, thread: told }, front);
-        if (last.screen === front.screen && (last.told !== null || Date.now() - last.at < UNTOLD_MS)) return last;
+        if (last.screen === front.screen && Date.now() - last.at < UNTOLD_MS) { last.looked = Date.now(); return last; }
       }
       return await this.ask(hc, terminal, front, false) && this.seen(terminal)!;
     })().finally(() => this.glances.delete(terminal));
@@ -195,7 +197,9 @@ export class MachineCodexes {
 
   private note(terminal: string, { process, thread: told }: MachineCodexShown, front: Front): MachineCodexShown {
     const before = this.last.get(terminal);
-    const thread = told ?? (before?.process === process && !codexBoxShown(front.screen) ? before.thread : null), now = { process, thread, told, ...front, at: Date.now() };
+    // only while it is looked at: another conversation may have been opened, with a menu of its own, when nobody did
+    const kept = before?.process === process && !codexBoxShown(front.screen) && Date.now() - before.looked < KEPT_MS ? before.thread : null;
+    const now = { process, thread: told ?? kept, told, ...front, at: Date.now(), looked: Date.now() };
     this.last.delete(terminal);
     this.last.set(terminal, now);
     if (this.last.size > 256) this.last.delete(this.last.keys().next().value!);

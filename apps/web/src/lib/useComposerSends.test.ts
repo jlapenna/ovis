@@ -66,7 +66,7 @@ it("targets native and pending sends to the selected Codex thread and ignores ol
   const make = (agentStatus: "idle" | "working") => sends(pane, { ok: true }, shown, {
     agent: "codex", agentStatus, codexTarget: target, settings: { autoSendQueued: true },
     submitComposerMessage: (text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
-      calls.push([text, delivery, selection?.expectedTarget]);
+      calls.push([text, delivery, selection?.whereAllTaken ? undefined : selection?.expectedTarget]);
       return text === "late" ? late.promise : Promise.resolve({ ok: false, code: "session_target_unsupported", message: "no target" });
     },
   });
@@ -105,7 +105,7 @@ it.each([false, true])("uses the connected PC's Codex text rules for paths and c
     agent: "codex", agentStatus, codexTarget: target, settings: { autoSendQueued: true },
     socketRef: { current: { connected: true, codexTextPaths: () => supported } as HerdrSocket },
     submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
-      calls.push([delivery, selection?.expectedTarget]);
+      calls.push([delivery, selection?.whereAllTaken ? undefined : selection?.expectedTarget]);
       return Promise.resolve({ ok: true });
     },
   });
@@ -129,18 +129,18 @@ it("names the Codex conversation with a command and a mention too where the PC t
   const item = { pane_id: pane, terminal_id: "term", agent: "codex", agent_session: { agent: "codex", kind: "id", source: "ovis:codex", value: "thread", selection: "first" } };
   const target = sessionBinding(item, "runtime")!;
   observePaneSessions([{ id: "local", snapshot: { herdr_lifetime: "runtime", panes: [item] } }]);
-  const calls: (string | undefined)[] = [];
+  const calls: unknown[] = [];
   const idle = sends(pane, { ok: true }, [], {
     agent: "codex", agentStatus: "idle", codexTarget: target,
-    socketRef: { current: { connected: true, codexTargetAll: () => true } as HerdrSocket },
+    socketRef: { current: { connected: true, codexTextPaths: () => true } as HerdrSocket },
     submitComposerMessage: (_text, _delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
-      calls.push(selection?.expectedTarget);
+      calls.push([selection?.expectedTarget, selection?.whereAllTaken]);
       return Promise.resolve({ ok: true });
     },
   });
   try {
-    for (const text of ["/compact", "look at @src/a.ts", "$skill", "!ls", "/tmp/photo.ico"]) await idle.composerSend(text);
-    expect(calls).toEqual(Array(5).fill(target));
+    for (const text of ["/compact", "look at @src/a.ts", "$skill", "!ls", "/tmp/photo.ico", "plain"]) await idle.composerSend(text);
+    expect(calls).toEqual([...Array(5).fill([target, true]), [target, undefined]]);
   } finally { observePaneSessions([{ id: "local", snapshot: { panes: [] } }]); }
 });
 
@@ -714,7 +714,7 @@ it("binds OpenCode follow-ups to the session shown when Send was pressed", async
     agent: "opencode", agentStatus: "working", openCodeTarget, settings: { autoSendQueued: true },
     submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
       expect(selection?.openCode).toBe(true);
-      calls.push([delivery, selection?.expectedTarget]);
+      calls.push([delivery, selection?.whereAllTaken ? undefined : selection?.expectedTarget]);
       return Promise.resolve({ ok: true });
     },
   });
@@ -757,7 +757,7 @@ it("pins queued and immediate Claude messages to the rendered generation and ref
   const make = (agentStatus: "idle" | "working") => sends(pane, { ok: true }, [], {
     agent: "claude", agentStatus, claudeTarget: target, settings: { autoSendQueued: true },
     submitComposerMessage: (_text, delivery, _clear, _anyway, _id, _generation, _agentOnly, _hold, _command, selection) => {
-      calls.push([delivery, selection?.expectedTarget]);
+      calls.push([delivery, selection?.whereAllTaken ? undefined : selection?.expectedTarget]);
       return Promise.resolve({ ok: true });
     },
   });
