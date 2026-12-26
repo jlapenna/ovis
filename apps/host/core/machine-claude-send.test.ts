@@ -233,7 +233,7 @@ describe("to a Codex", () => {
   const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
   const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
   const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
-  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh, unsaid: fresh });
+  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh, unsaid: fresh, now: 1, rollout: null });
   const target = (thread: string, process?: string) => sessionBinding({ ...codex, agent_session: machineCodex.machineCodexSession(shows(thread, process)) }, "life")!;
   let now: ReturnType<typeof shows> | null | Error, seen: machineCodex.MachineCodexShown | undefined;
   beforeEach(() => {
@@ -292,13 +292,13 @@ describe("to a Codex", () => {
     expect(await say({ expected_target: target("A") }, shows("A"))).toBe("pending_target_changed");
   });
 
-  it("is sure of a slow first message once it is all its conversation holds, and of no other slow one", async () => {
-    const clock = spyOn(performance, "now"), began = spyOn(machineCodex, "machineCodexBegan");
-    restore.unshift(() => clock.mockRestore(), () => began.mockRestore());
+  it("is sure of a slow message once Codex wrote it down where it was typed, and of no other slow one", async () => {
+    const clock = spyOn(performance, "now"), recorded = spyOn(machineCodex, "machineCodexRecorded");
+    restore.unshift(() => clock.mockRestore(), () => recorded.mockRestore());
     const slowly = (before: ReturnType<typeof shows>, proved: boolean) => {
       let time = 0;
       clock.mockImplementation(() => time);
-      began.mockImplementation(async () => proved);
+      recorded.mockImplementation(async () => proved);
       now = before;
       afterwards = () => { time = 2_000; now = shows("A"); };
     };
@@ -306,9 +306,12 @@ describe("to a Codex", () => {
     expect([await say({}, undefined), unsure]).toEqual([true, 0]);
     slowly(shows("A", "7:1", true), false);
     expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 1]);
-    expect(began.mock.calls.map(([, , was]) => was.thread)).toEqual([null, "A"]);
+    expect(recorded.mock.calls.map(([, , was]) => was.thread)).toEqual([null, "A"]);
     slowly(shows("A"), true);
-    expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 2]);
+    expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual([true, 1]);
+    // neither named nor new: nothing would tell which it was
+    slowly(shows(null), true);
+    expect([await say({}, shows(null)), unsure]).toEqual(["submit_changed", 2]);
   });
 
   it("types nothing over a draft or into a list of Codex's own", async () => {
@@ -320,7 +323,7 @@ describe("to a Codex", () => {
     expect(typed).toEqual([]);
   });
 
-  it("is sure of a message whose answer hides the conversation or began it, and unsure where another took it or nothing is said", async () => {
+  it("is sure of a message whose answer hides the conversation or recorded it, and unsure where another took it or nothing is said", async () => {
     afterwards = () => { now = shows(null); };
     expect(await say({ expected_target: target("A") }, shows("A"))).toBe(true);
     now = shows(null);

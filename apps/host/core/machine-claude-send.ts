@@ -6,7 +6,7 @@ import { canQueueText } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { agyBoxOnScreen } from "../agents/agy/agy-input.ts";
 import { agyOpeningVisit, agyVisit, resolveAgyStore } from "../agents/agy/agy-store.ts";
-import { machineCodexBegan, machineCodexNow, machineCodexSession, type MachineCodexShown } from "../agents/codex/machine-codex.ts";
+import { type Before, machineCodexNow, machineCodexRecorded, machineCodexSession, type MachineCodexShown } from "../agents/codex/machine-codex.ts";
 import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
@@ -34,6 +34,8 @@ const LEAVES = /^\s*\/(?:clear|new|reset|resume|continue|branch|fork|exit|quit|b
  * there, who may have opened a menu since the box was read. hc does not tell: it calls a send that a menu took `started`.
  */
 const HELD_MS = 1_500;
+/** How long what the machine answered counts as now. */
+const SURE_MS = 20;
 
 type Submit = Extract<ClientMessage, { type: "submit" }>;
 
@@ -61,7 +63,7 @@ async function codexBoxTaken(paneId: string): Promise<HerdrError | null> {
 }
 
 /** What the page and Ovis knew of the conversation when the message came, for one that names none. */
-interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; beginning?: MachineCodexShown | undefined }
+interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; before?: Before | undefined }
 
 interface MachineAgent {
   readonly name: string;
@@ -70,8 +72,8 @@ interface MachineAgent {
   readonly same: (pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived) => Promise<boolean | null>;
   /** The same once the message was typed. */
   readonly still: MachineAgent["same"];
-  /** Whether the message is the whole of a conversation that was new: proof of one that took long. */
-  readonly began?: (paneId: string, text: string, arrived: Arrived) => Promise<boolean>;
+  /** Whether the agent wrote the message down in the conversation: proof of one that took long. */
+  readonly recorded?: (paneId: string, text: string, arrived: Arrived) => Promise<boolean>;
 }
 
 const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived) => {
@@ -84,7 +86,7 @@ const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived)
 async function codexNow(pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived, typed = false): Promise<boolean | null> {
   const now = await machineCodexNow(pane.pane_id), before = arrived.codex;
   if (now === null) return false;
-  if (!typed) arrived.beginning = now.fresh || (now.thread === null && now.unsaid) ? now : undefined;
+  if (!typed) arrived.before = now.thread !== null || now.unsaid ? now : undefined;
   const told = now.thread !== null, same = now.process === before?.process;
   if (target !== undefined) return sessionBinding({ ...pane, agent_session: machineCodexSession(now) }, lifetime) === target || (!told && same ? null : false);
   if (typed) return same && (now.thread === before.thread || before.thread === null) || (!told && same ? null : false);
@@ -106,8 +108,8 @@ const CODEX: MachineAgent = {
     const now = await codexNow(pane, target, lifetime, arrived, true).catch(() => undefined);
     return now === undefined ? null : now ?? true;
   },
-  // a Codex that is still starting takes some 2 s to take its first message
-  began: async (paneId, text, arrived) => arrived.beginning !== undefined && await machineCodexBegan(paneId, text, arrived.beginning),
+  // a Codex that is still starting, or a slow machine, takes some 2 s to take a message
+  recorded: async (paneId, text, arrived) => arrived.before !== undefined && await machineCodexRecorded(paneId, text, arrived.before),
 };
 
 const AGENTS: Readonly<Record<string, MachineAgent>> = {
@@ -165,11 +167,15 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   const target = message.expected_target ?? message.pending_target;
   let refused: unknown, unnamed: unknown, wroteAt: number | null = null;
   const guard = (): boolean => { try { mayType(); wroteAt = performance.now(); return true; } catch (error) { refused = error; return false; } };
+  let sureAt = Number.NEGATIVE_INFINITY;
   const confirm = async (): Promise<boolean> => {
+    // asked on both sides of a guard that has nothing to ask here: the machine is not asked twice in a row
+    if (performance.now() - sureAt < SURE_MS) return true;
     const [conversation, taken] = await Promise.all([agent.same(pane, target, send.lifetime(), send.arrived).catch((error: unknown) => { unnamed = error; return false; }), agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
     // a menu can also hide what tells the conversation: it is what there is to close
     refused = unnamed ?? (conversation === false ? targetChanged("machine-agent-changed")
       : taken ?? (conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : null));
+    if (refused === null) sureAt = performance.now();
     return refused === null;
   };
   const unsure = (why: string): HerdrError => { send.uncertain(); return new HerdrError("submit_changed", why); };
@@ -187,6 +193,6 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   noteSubmitted(paneId, text, command, sentAt);
   const still = LEAVES.test(text) || await agent.still(pane, target, send.lifetime(), send.arrived);
   if (!still) throw unsure(still === null ? MACHINE_UNCONFIRMED_MESSAGE : MACHINE_SWITCHED_MESSAGE);
-  if (held && await agent.began?.(paneId, typed, send.arrived) !== true) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
+  if (held && await agent.recorded?.(paneId, typed, send.arrived) !== true) throw unsure(MACHINE_UNCONFIRMED_MESSAGE);
   return true;
 }

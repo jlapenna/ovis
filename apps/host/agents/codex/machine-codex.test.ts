@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
 import { ConversationUnavailable } from "../common/conversation-shared.ts";
 import { codexHistorySegments } from "./codex.ts";
-import { codexStatusThread, MachineCodexes } from "./machine-codex.ts";
+import { type Before, codexStatusThread, MachineCodexes } from "./machine-codex.ts";
 
 const A = "01a2b3eb-f8df-7942-89ab-015297c23281", B = "01a2b3ed-0307-7fd1-b8c2-c17088d11456", OLD = "01a20000-0307-7fd1-b8c2-c17088d11456";
 const LAMPS = "The harbour lamps were lit one by one while seven quiet fishermen folded their nets beside the old stone pier.";
@@ -73,6 +73,9 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     // Codex's own card can stand on it, with a list
     shown = ["  >_ OpenAI Codex (v0.180.0)", "     ~/p", "", "  Your 2026 Codex Recap", "› Watch now", "  Don’t ask again for 2026", "", "  ↑↓ choose · enter select · esc dismiss · type to continue", ...foot(A)].join("\n");
     expect(await codexes.look(hc, "t1")).toMatchObject({ thread: A, fresh: true });
+    // and what Codex itself says as it starts
+    shown = ["  >_ OpenAI Codex (v0.180.0)", "     ~/p", "", "• Starting MCP servers (0/2): docs", "", "• Model changed to gpt-6-luna high", ...foot(A)].join("\n");
+    expect((await codexes.look(hc, "t1"))!.fresh).toBe(true);
     write(A, LAMPS);
     expect((await codexes.look(hc, "t1"))!.fresh).toBe(false);
   });
@@ -98,27 +101,32 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     }
   });
 
-  it("tells whether a message began the conversation it was typed in: the only one there, and the same", async () => {
-    const at = (time: number) => { const hex = time.toString(16).padStart(12, "0"); return `${hex.slice(0, 8)}-${hex.slice(8)}-7d72-8f0a-9418e760c9cf`; };
-    const thread = at(Date.now() + 2000), old = at(Date.now() - 600_000);
-    shown = screen("ok", thread);
-    const process = (await codexes.look(hc, "t1"))!.process, began = (text: string, was: string | null = thread, within?: number, run = process) => codexes.began(hc, "t1", text, { process: run, thread: was }, within);
-    expect(await began("Go on", thread, 1)).toBe(false);
-    const late = began("Go  on\n");
-    write(thread, LAMPS);
-    expect([await late, await began("Go on", null), await began("Go off"), await began("Go on", A), await began("Go on", thread, undefined, "1:x")]).toEqual([true, true, false, false, false]);
-    // one opened there since, which this process did not make, or which goes on from another
-    write(old, LAMPS);
-    shown = screen("ok", old);
-    expect(await began("Go on", null)).toBe(false);
-    shown = screen("ok", thread);
-    write(thread, LAMPS, { forked_from_id: old });
-    codexes = new MachineCodexes(join(dir, "here"), async () => shown);
-    expect(await began("Go on", null)).toBe(false);
-    write(thread, LAMPS);
-    appendFileSync(file(thread), asked("Go on"));
-    codexes = new MachineCodexes(join(dir, "here"), async () => shown);
-    expect(await began("Go on")).toBe(false);
+  it("tells whether Codex wrote a message down where it was typed: the only one since then, and the same", async () => {
+    const sent = Date.parse("2026-12-26T19:00:00.000Z");
+    const again = () => { codexes = new MachineCodexes(join(dir, "here"), async () => shown); };
+    shown = screen("ok", A);
+    const { process, now } = (await codexes.look(hc, "t1"))!;
+    expect(Math.abs(Date.now() - now)).toBeLessThan(10_000);
+    const recorded = (text: string, was: Partial<Before> = {}, within?: number) => codexes.recorded(hc, "t1", text, { process, thread: A, now: sent, rollout: null, ...was }, within);
+    expect(await recorded("Go on", {}, 1)).toBe(false);
+    const late = recorded("Go  on\n");
+    write(A, LAMPS);
+    expect([await late, await recorded("Go on", { thread: null })]).toEqual([true, true]);
+    // another text, conversation or Codex, and one of before the message
+    expect([await recorded("Go off"), await recorded("Go on", { thread: B }), await recorded("Go on", { process: "1:x" }), await recorded("Go on", { thread: null, now: sent + 1000 })]).toEqual([false, false, false, false]);
+    write(A, LAMPS, { forked_from_id: B });
+    again();
+    expect(await recorded("Go on", { thread: null })).toBe(false);
+    write(A, LAMPS);
+    appendFileSync(file(A), asked("Go on"));
+    again();
+    expect(await recorded("Go on")).toBe(false);
+    // the same again within that second, in a long conversation
+    appendFileSync(file(A), answer("x".repeat(2_100_000)));
+    const { rollout } = (await codexes.look(hc, "t1"))!;
+    expect(await recorded("Go on", { rollout }, 1)).toBe(false);
+    appendFileSync(file(A), asked("Go on"));
+    expect([await recorded("Go on", { rollout }), await recorded("Go off", { rollout }), await recorded("Go on")]).toEqual([true, false, false]);
   });
 
   it("takes a rollout for no other one whose inode it has now", async () => {
