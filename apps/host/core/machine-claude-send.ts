@@ -61,7 +61,7 @@ async function codexBoxTaken(paneId: string): Promise<HerdrError | null> {
 }
 
 /** What the page and Ovis knew of the conversation when the message came, for one that names none. */
-interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; beginning?: boolean }
+interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; beginning?: MachineCodexShown | undefined }
 
 interface MachineAgent {
   readonly name: string;
@@ -84,7 +84,7 @@ const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived)
 async function codexNow(pane: PaneInfo, target: string | undefined, lifetime: string | undefined, arrived: Arrived, typed = false): Promise<boolean | null> {
   const now = await machineCodexNow(pane.pane_id), before = arrived.codex;
   if (now === null) return false;
-  if (!typed) arrived.beginning = now.fresh || now.thread === null;
+  if (!typed) arrived.beginning = now.fresh || (now.thread === null && now.unsaid) ? now : undefined;
   const told = now.thread !== null, same = now.process === before?.process;
   if (target !== undefined) return sessionBinding({ ...pane, agent_session: machineCodexSession(now) }, lifetime) === target || (!told && same ? null : false);
   if (typed) return same && (now.thread === before.thread || before.thread === null) || (!told && same ? null : false);
@@ -107,7 +107,7 @@ const CODEX: MachineAgent = {
     return now === undefined ? null : now ?? true;
   },
   // a Codex that is still starting takes some 2 s to take its first message
-  began: async (paneId, text, arrived) => arrived.beginning === true && await machineCodexBegan(paneId, text),
+  began: async (paneId, text, arrived) => arrived.beginning !== undefined && await machineCodexBegan(paneId, text, arrived.beginning),
 };
 
 const AGENTS: Readonly<Record<string, MachineAgent>> = {

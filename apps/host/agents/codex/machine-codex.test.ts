@@ -77,14 +77,58 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect((await codexes.look(hc, "t1"))!.fresh).toBe(false);
   });
 
-  it("tells whether a message began it: the only one in it, and the same", async () => {
-    shown = screen("ok", A);
-    expect(await codexes.began(hc, "t1", "Go on", 1)).toBe(false);
-    const late = codexes.began(hc, "t1", "Go  on\n");
+  it("is no new one where a rollout may be out of sight", async () => {
+    const blank = () => ["  >_ OpenAI Codex (v0.180.0)", ...foot(A)].join("\n"), fresh = async () => (await codexes.look(hc, "t1"))!.fresh;
+    shown = blank();
+    expect(await fresh()).toBe(true);
+    shown = screen(LAMPS, A);
+    expect(await fresh()).toBe(false);
+    shown = blank();
+    mkdirSync(dirname(file(A)), { recursive: true });
+    writeFileSync(`${file(A)}.zst`, "");
+    expect(await fresh()).toBe(false);
+    rmSync(`${file(A)}.zst`);
+    // the user's own home, not that of the shell which looks
+    for (const [env, args, is] of [[{ HOME: dir }, [], false], [{ CODEX_HOME: there }, ["--remote", "ws://x"], false], [{ CODEX_HOME: there }, [], true]] as const) {
+      codex.kill();
+      mkdirSync(join(dir, ".codex", "sessions"), { recursive: true });
+      writeFileSync(join(dir, ".codex", "sessions", `rollout-2026-12-26T11-29-32-${A}.jsonl`), JSON.stringify({ type: "session_meta", payload: { id: A, source: "vscode" } }) + "\n");
+      codex = Bun.spawn(["sh", "-c", "read _", "codex", ...args], { env, stdin: "pipe" });
+      expect(await fresh()).toBe(is);
+    }
+  });
+
+  it("tells whether a message began the conversation it was typed in: the only one there, and the same", async () => {
+    const at = (time: number) => { const hex = time.toString(16).padStart(12, "0"); return `${hex.slice(0, 8)}-${hex.slice(8)}-7d72-8f0a-9418e760c9cf`; };
+    const thread = at(Date.now() + 2000), old = at(Date.now() - 600_000);
+    shown = screen("ok", thread);
+    const process = (await codexes.look(hc, "t1"))!.process, began = (text: string, was: string | null = thread, within?: number, run = process) => codexes.began(hc, "t1", text, { process: run, thread: was }, within);
+    expect(await began("Go on", thread, 1)).toBe(false);
+    const late = began("Go  on\n");
+    write(thread, LAMPS);
+    expect([await late, await began("Go on", null), await began("Go off"), await began("Go on", A), await began("Go on", thread, undefined, "1:x")]).toEqual([true, true, false, false, false]);
+    // one opened there since, which this process did not make, or which goes on from another
+    write(old, LAMPS);
+    shown = screen("ok", old);
+    expect(await began("Go on", null)).toBe(false);
+    shown = screen("ok", thread);
+    write(thread, LAMPS, { forked_from_id: old });
+    codexes = new MachineCodexes(join(dir, "here"), async () => shown);
+    expect(await began("Go on", null)).toBe(false);
+    write(thread, LAMPS);
+    appendFileSync(file(thread), asked("Go on"));
+    codexes = new MachineCodexes(join(dir, "here"), async () => shown);
+    expect(await began("Go on")).toBe(false);
+  });
+
+  it("takes a rollout for no other one whose inode it has now", async () => {
     write(A, LAMPS);
-    expect([await late, await codexes.began(hc, "t1", "Go off")]).toEqual([true, false]);
-    appendFileSync(file(A), asked("Go on"));
-    expect(await codexes.began(hc, "t1", "Go on")).toBe(false);
+    shown = screen("ok", A);
+    await codexes.look(hc, "t1");
+    renameSync(file(A), file(B));
+    writeFileSync(file(B), readFileSync(file(B), "utf8").replace(A, B));
+    shown = screen("ok", B);
+    expect((await codexes.look(hc, "t1"))!.rollout!.path).toBe(file(B));
   });
 
   it("asks again for a header that was still being written", async () => {

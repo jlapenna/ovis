@@ -233,7 +233,7 @@ describe("to a Codex", () => {
   const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
   const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
   const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
-  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh });
+  const shows = (thread: string | null, process = "7:1", fresh = false) => ({ process, thread, fresh, unsaid: fresh });
   const target = (thread: string, process?: string) => sessionBinding({ ...codex, agent_session: machineCodex.machineCodexSession(shows(thread, process)) }, "life")!;
   let now: ReturnType<typeof shows> | null | Error, seen: machineCodex.MachineCodexShown | undefined;
   beforeEach(() => {
@@ -306,6 +306,7 @@ describe("to a Codex", () => {
     expect([await say({}, undefined), unsure]).toEqual([true, 0]);
     slowly(shows("A", "7:1", true), false);
     expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 1]);
+    expect(began.mock.calls.map(([, , was]) => was.thread)).toEqual([null, "A"]);
     slowly(shows("A"), true);
     expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", 2]);
   });

@@ -39,24 +39,31 @@ const KEPT_MS = 10_000;
 
 /**
  * `$1` Codex's pid, `$2` the thread its screen names (or `-`), `$3` the most bytes to send in all, then the rollouts known
- * already (device:inode). Prints, each NUL-terminated, the process's start, its arguments, whether its
- * environment told its home (1 or 0), how many rollouts follow, and for each its path, device:inode and header line: `=` for that of a known one, `!` for one that no longer fits,
- * which the next look gets. The rollouts are those of the named thread, newest first, then all that those go on from.
+ * already (device:inode:path). Prints, each NUL-terminated, the process's start, the same in seconds since 1970, its
+ * arguments, whether all rollouts of the thread were looked at (1 or 0), how many follow, and for each its path,
+ * device:inode and header line: `=` for that of a known one, `!` for one that no longer fits, which the next look gets.
+ * The rollouts are those of the named thread, newest first, then all that those go on from.
  */
-const LOOK_SH = `p=$1 told=$2 left=$3; shift 3; known=" $* "
+const LOOK_SH = `p=$1 told=$2 left=$3; shift 3; known=$(printf '%s\\n' "$@")
 born() { sed 's/.*) //' "/proc/$p/stat" | cut -d ' ' -f 20; }
 start=$(born) && [ -n "$start" ] || exit 3
 args=$(tr '\\000' '\\n' < "/proc/$p/cmdline") || exit 3
 sure=1; vars=$(tr '\\000' '\\n' < "/proc/$p/environ") || sure=0
-home=$(printf '%s\\n' "$vars" | sed -n 's/^CODEX_HOME=//p' | head -n 1)
-case $home in "") home=$HOME/.codex ;; /*) ;; *) exit 4 ;; esac
-store=$(cd -P "$home/sessions" 2>/dev/null && pwd) || store=
+var() { printf '%s\\n' "$vars" | sed -n "s/^$1=//p" | head -n 1; }
+home=$(var CODEX_HOME) user=$(var HOME)
+case $home in "") home=\${user:-$HOME}/.codex ;; /*) ;; *) exit 4 ;; esac
+store=$(cd -P "$home/sessions" 2>/dev/null && pwd) || { store=; [ ! -e "$home/sessions" ] || sure=0; }
+up=$(cut -d . -f 1 /proc/uptime) hz=$(getconf CLK_TCK) && now=$(date +%s) || exit 3
 uuid='[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 head1() { head -n 1 "$1" | head -c 262144 | tr -d '\\000'; }
-named() { find "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
+named() { find -L "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
 files= bases=
 if [ -n "$store" ]; then
-  [ "$told" = - ] || files=$(named "$told")
+  if [ "$told" != - ]; then
+    files=$(named "$told") || sure=0
+    # Codex keeps an old one compressed until it writes to it again
+    [ -z "$(find -L "$store" -type f -name "rollout-*-$told*.jsonl.*" | head -n 1)" ] || sure=0
+  fi
   todo=$files depth=0
   while [ -n "$todo" ] && [ "$depth" -lt 32 ]; do
     ids=$(printf '%s\\n' "$todo" | while IFS= read -r f; do head1 "$f" | grep -Eo '"history_base":[{][^}]*' | grep -Eo "\\"thread_id\\":\\"$uuid" | cut -d '"' -f 4; done | sort -u)
@@ -65,12 +72,12 @@ if [ -n "$store" ]; then
   done
 fi
 [ "$(born)" = "$start" ] || exit 3
-printf '%s\\000%s\\000%s\\000%s\\000' "$(cat /proc/sys/kernel/random/boot_id):$start" "$args" "$sure" "$(printf '%s\\n%s\\n' "$files" "$bases" | grep -c .)"
+printf '%s\\000%s\\000%s\\000%s\\000%s\\000' "$(cat /proc/sys/kernel/random/boot_id):$start" "$((now - up + start / hz))" "$args" "$sure" "$(printf '%s\\n%s\\n' "$files" "$bases" | grep -c .)"
 printf '%s\\n%s\\n' "$files" "$bases" | while IFS= read -r f; do
   [ -n "$f" ] || continue
   is=$(stat -c %d:%i -- "$f") || is=0:0
   printf '%s\\000%s\\000' "$f" "$is"
-  case $known in *" $is "*) printf '=\\000'; continue ;; esac
+  if printf '%s\\n' "$known" | grep -Fxq -- "$is:$f"; then printf '=\\000'; continue; fi
   need=$(head1 "$f" | wc -c)
   if [ "$need" -gt "$left" ]; then printf '!\\000'; continue; fi
   left=$((left - need))
@@ -100,6 +107,10 @@ export interface MachineCodex {
   readonly rollouts: readonly Rollout[];
   /** Nothing was said in it yet: a thread Codex has not written, or, where none is named, a start screen nobody used. */
   readonly fresh: boolean;
+  /** Neither the screen nor a rollout holds anything said in it: a new one, or one the screen does not name. */
+  readonly unsaid: boolean;
+  /** When the process started, by that machine's clock. */
+  readonly born: number;
 }
 
 /**
@@ -118,6 +129,11 @@ const sideInFront = (screen: string): boolean => codexSidebarVisible(screen) || 
 const statusThread = (screen: string): string | null => sideInFront(screen) ? null : codexStatusThread(screen);
 const threadOf = (rollout: Rollout): string => ROLLOUT_NAME.exec(posix.basename(rollout.path))![1]!.toLowerCase();
 
+/** An answer, a tool or a notice of a conversation on screen: `•` begins each. */
+const answered = (screen: string): boolean => screen.slice(Math.max(0, screen.lastIndexOf("OpenAI Codex (v"))).split("\n").some((row) => /^•\s/u.test(row));
+/** A thread's ID (UUID v7) begins with the time it was made. A second for the clock ticks a start is counted in. */
+const madeSince = (thread: string, born: number): boolean => thread[14] === "7" && Number.parseInt(thread.replace("-", "").slice(0, 12), 16) >= born - 1000;
+const goesOn = (rollout: Rollout): boolean => baseOf(rollout) !== "" || string(record(header(rollout)?.["payload"]).forked_from_id) !== "";
 const baseOf = (rollout: Rollout): string => string(record(record(header(rollout)?.["payload"]).history_base).thread_id).toLowerCase();
 
 export class MachineCodexes {
@@ -185,13 +201,13 @@ export class MachineCodexes {
     if (front === null) return null;
     const { pid, screen } = front, thread = statusThread(screen);
     const known = this.known.get(terminal) ?? [];
-    const asked = [String(pid), thread ?? "-", String(LOOK_BYTES), ...known.map((one) => one.identity)];
+    const asked = [String(pid), thread ?? "-", String(LOOK_BYTES), ...known.map((one) => `${one.identity}:${one.path}`)];
     const facts = (await this.exec(hc, LOOK_SH, asked, LOOK_SECONDS, first)).toString("utf8").split("\0");
-    const [started, args, sure, count] = facts;
-    if (started === undefined || args === undefined || count === undefined || facts.length !== 5 + Number(count) * 3) throw new ConversationUnavailable("no_session_path");
+    const [started, born, args, sure, count] = facts;
+    if (started === undefined || args === undefined || count === undefined || facts.length !== 6 + Number(count) * 3) throw new ConversationUnavailable("no_session_path");
     const all = Array.from({ length: Number(count) }, (_, at): Rollout[] => {
-      const [path, identity, sent] = facts.slice(4 + at * 3, 7 + at * 3) as [string, string, string];
-      const header = sent === "=" ? known.find((one) => one.identity === identity)?.header : sent;
+      const [path, identity, sent] = facts.slice(5 + at * 3, 8 + at * 3) as [string, string, string];
+      const header = sent === "=" ? known.find((one) => one.identity === identity && one.path === path)?.header : sent;
       return header === undefined || header === "!" ? [] : [{ path, identity, header }];
     }).flat();
     const rollouts = all.filter((one) => ROLLOUT_NAME.test(posix.basename(one.path)) && interactive(one));
@@ -200,9 +216,9 @@ export class MachineCodexes {
     this.known.set(terminal, all.filter((one) => header(one) !== null));
     if (this.known.size > 64) this.known.delete(this.known.keys().next().value!);
     const rollout = rollouts.find((one) => threadOf(one) === thread) ?? null;
-    const words = args.split("\n"), fresh = Number(count) === 0
-      && (thread !== null ? sure === "1" : codexStartScreenUnused(screen) && !words.some((word) => word === "resume" || word === "fork"));
-    const found = { process: `${pid}:${started}`, thread, rollout, rollouts, fresh };
+    const words = args.split("\n"), unsaid = Number(count) === 0 && !answered(screen) && !words.some((word) => word === "--remote" || word.startsWith("--remote="));
+    const fresh = unsaid && (thread !== null ? sure === "1" : codexStartScreenUnused(screen) && !words.some((word) => word === "resume" || word === "fork"));
+    const found = { process: `${pid}:${started}`, thread, rollout, rollouts, fresh, unsaid, born: Number(born) * 1000 };
     this.note(terminal, { process: found.process, thread: found.thread }, front);
     return found;
   }
@@ -214,11 +230,19 @@ export class MachineCodexes {
     return await this.copy(hc, codex, codex.rollout);
   }
 
-  /** Whether `text` is all that was ever asked in it. Codex writes a conversation some time after its first message. */
-  async began(hc: Core, terminal: string, text: string, within = BEGAN_MS): Promise<boolean> {
+  /**
+   * Whether `text` is all that was ever asked in the conversation `was`, or, where that was not named yet, in one this same
+   * process has made. Codex writes a conversation some time after its first message.
+   */
+  async began(hc: Core, terminal: string, text: string, was: MachineCodexShown, within = BEGAN_MS): Promise<boolean> {
     const words = (said: string) => said.replace(/\s+/g, " ").trim();
     for (const end = Date.now() + within; Date.now() < end; await Bun.sleep(300)) {
-      const written = await this.transcript(hc, terminal).then((path) => readFile(path, "utf8"), () => "");
+      const codex = await this.look(hc, terminal).catch(() => undefined);
+      if (codex === undefined) continue;
+      if (codex?.process !== was.process || (codex.thread !== null && !(was.thread === null ? madeSince(codex.thread, codex.born) : codex.thread === was.thread))) return false;
+      if (codex.rollout === null) continue;
+      if (goesOn(codex.rollout)) return false;
+      const written = await this.copy(hc, codex, codex.rollout).then((path) => readFile(path, "utf8"), () => "");
       const asked = parseCodexTranscript(written, Infinity).filter((turn) => turn.role === "user");
       if (asked.length > 0) return asked.length === 1 && words(asked[0]!.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")) === words(text);
     }
@@ -339,15 +363,15 @@ export async function machineCodexPane(pane: PaneInfo): Promise<PaneInfo> {
 }
 
 /** Asked of the machine now. Null where no process is in front; throws where it does not say. */
-export const machineCodexNow = (paneId: string): Promise<MachineCodexShown & Pick<MachineCodex, "fresh"> | null> => own().look(coreConnection(), paneId, true);
+export const machineCodexNow = (paneId: string): Promise<MachineCodexShown & Pick<MachineCodex, "fresh" | "unsaid"> | null> => own().look(coreConnection(), paneId, true);
 
 /** The rollout of the Codex in terminal `paneId` of the machine this server shows (hcMachine), as a file here. */
 export async function machineCodexTranscript(paneId: string): Promise<{ path: string; codexHome: string }> {
   return { path: await own().transcript(coreConnection(), paneId), codexHome: own().codexHome };
 }
 
-/** Whether `text` is all that was ever asked in the conversation terminal `paneId` shows. */
-export const machineCodexBegan = (paneId: string, text: string): Promise<boolean> => own().began(coreConnection(), paneId, text);
+/** MachineCodexes.began, for terminal `paneId`. */
+export const machineCodexBegan = (paneId: string, text: string, was: MachineCodexShown): Promise<boolean> => own().began(coreConnection(), paneId, text, was);
 
 /** A Codex there whose conversation is not written yet: the one its status line names, else a start screen nobody used. */
 export async function machineCodexFresh(paneId: string): Promise<string | null> {
