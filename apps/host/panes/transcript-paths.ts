@@ -418,8 +418,8 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       }
       return { source: "agy-transcript", path: found.path, agy: found };
     }
-    if (agent === "codex" && hcMachine() !== null) return { source: "codex-transcript", ...await machineCodexTranscript(paneId) };
     if (agent === "codex") {
+      if (hcMachine() !== null) return { source: "codex-transcript", ...await machineCodexTranscript(paneId) };
       const { home, placed } = await paneCodexHomePlaced(paneId, codexHome, known);
       const proofs = new Map<string, string>();
       const found = await codexTranscriptPath(paneId, cwd, home, panes, !placed, placed && !codexHome, proofs);

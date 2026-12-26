@@ -1,10 +1,12 @@
-import { agentSessionKey, OVIS_CODEX_SOURCE, samePaneSession } from "../../../../packages/protocol/live-session.ts";
+import { agentSessionKey, OVIS_CODEX_SOURCE, sameAgentSession, samePaneSession } from "../../../../packages/protocol/live-session.ts";
 import type { CommandForm, HerdrPane, SlashCommand } from "../../../../packages/protocol/protocol.ts";
 import { isPlainCodexText } from "../../../../packages/protocol/submit.ts";
 import { servedConnection, servedPlan, servedSelection, servedStatus, servedTurn, servesCommands } from "../../approvals/codex.ts";
 import { withCheck } from "../../herdr/channel.ts";
 import { HerdrError, paneGet } from "../../herdr/client.ts";
 import { closeMention, type CommandDataRoute, type DataSent, type TextSent } from "../common/command-driver.ts";
+import { hcMachine } from "../../herdr-core/runtime.ts";
+import { machineCodexSeen, machineCodexSession } from "./machine-codex.ts";
 import { codexCommand, readCommands } from "./codex-command.ts";
 
 /** The app server can observe a switch away and back while a request awaits its last lookup. */
@@ -12,6 +14,7 @@ export function codexSelectionCurrent(pane: Pick<HerdrPane, "agent_session" | "p
   const session = pane.agent_session;
   if (session?.agent !== "codex") return true;
   if (session.source === OVIS_CODEX_SOURCE) {
+    if (hcMachine() !== null) return sameAgentSession(session, machineCodexSession(machineCodexSeen(pane.pane_id)));
     const current = servedSelection(pane.pane_id);
     return current !== null && current.threadId === session.value && current.selection === session.selection;
   }
@@ -26,6 +29,8 @@ export function codexSelectionCurrent(pane: Pick<HerdrPane, "agent_session" | "p
  * whose selection cannot be proven.
  */
 export function codexMessageSelection(pane: HerdrPane): string | null | undefined {
+  // no server of Ovis serves a Codex on another machine: what is typed there is checked by machine-claude-send.ts
+  if (hcMachine() !== null) return undefined;
   const session = pane.agent_session;
   if (session?.source === OVIS_CODEX_SOURCE) return session.selection ?? null;
   const selected = servedSelection(pane.pane_id);

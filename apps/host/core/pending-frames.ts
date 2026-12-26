@@ -26,7 +26,7 @@ import { MACHINE_UNCONFIRMED_MESSAGE, submitNotTyped } from "../../../packages/p
 import { sendToMachineAgent } from "./machine-claude-send.ts";
 import { adoptHeldPiPin, piBoundTo, submittedPi } from "./pi-target.ts";
 import type { PendingRequestBook } from "../panes/pending-requests.ts";
-import { machineCodexVisit } from "../agents/codex/machine-codex.ts";
+import { machineCodexSeen } from "../agents/codex/machine-codex.ts";
 import { codexConsumedReplay } from "../agents/codex/codex-consumed.ts";
 import { opencodeSessionOnScreen } from "../agents/opencode/opencode.ts";
 import { selectionCurrent } from "../panes/selection-current.ts";
@@ -265,7 +265,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
         // Capture arrival-time target facts inside the try block so unexpected OS lookup failures
         // surface as a correlated submit-result refusal rather than an uncaught socket error.
         const arrival = captureTarget(message.pane_id, message.typed === true, false);
-        const codexVisit = machineCodexVisit(message.pane_id);
+        const codexSeen = machineCodexSeen(message.pane_id);
         const submittedClaude = arrival.claudeGeneration;
         const cold = !submittedClaude && !laneBusy(message.pane_id);
         const requireAgy = (identity: PendingIdentity, confirmedOtherForeground = false) =>
@@ -324,7 +324,7 @@ export function createPendingFrames({ messageWriter, captureTarget, options, cli
               if (claim) machineWrites.add(claim.key);
             };
           },
-          arrived: { claude: arrival.claudeGeneration, agy: arrival.agyVisit, codex: codexVisit },
+          arrived: { claude: arrival.claudeGeneration, agy: arrival.agyVisit, codex: codexSeen },
           uncertain: afterWriteFailure,
         });
         if (waits) {

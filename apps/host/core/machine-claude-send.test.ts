@@ -233,42 +233,65 @@ describe("to a Codex", () => {
   const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
   const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
   const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
-  let same: boolean | null | Error;
+  const shows = (thread: string | null, process = "7:1") => ({ process, thread });
+  const target = (thread: string, process?: string) => sessionBinding({ ...codex, agent_session: machineCodex.machineCodexSession(shows(thread, process)) }, "life")!;
+  let now: machineCodex.MachineCodexShown | null | Error, seen: machineCodex.MachineCodexShown | undefined;
   beforeEach(() => {
-    same = true;
+    now = shows("A");
     screen = EMPTY;
     const spies = [
       spyOn(herdr, "paneGet").mockImplementation(async () => codex as never),
-      spyOn(machineCodex, "machineCodexSame").mockImplementation(async (_pane, visit) => { if (same instanceof Error) throw same; return visit === "shown" ? same : false; }),
+      spyOn(machineCodex, "machineCodexNow").mockImplementation(async () => { if (now instanceof Error) throw now; seen = now ?? undefined; return now; }),
+      spyOn(machineCodex, "machineCodexSeen").mockImplementation(() => seen),
     ];
     restore.unshift(...spies.map((spy) => () => spy.mockRestore()));
   });
-  const say = (more: Record<string, unknown> = {}, arrived: string | undefined = "shown") => sendToMachineAgent(
-    { type: "submit", id: 1, pane_id: "c1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, "hello",
+  const say = (more: Record<string, unknown>, arrived: machineCodex.MachineCodexShown | undefined, text = "hello") => sendToMachineAgent(
+    { type: "submit", id: 1, pane_id: "c1", text, payload: text, ...more } as Extract<ClientMessage, { type: "submit" }>, text,
     { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: undefined, codex: arrived }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
 
-  it("goes to the conversation Chat showed, and to no other", async () => {
-    expect(await say()).toBe(true);
-    expect([await say({}, "another"), await say({ expected_target: "any" })]).toEqual(["pending_target_changed", "pending_target_changed"]);
-    for (same of [null, new Error("no answer")]) expect(await say()).toBe("agent_not_ready");
-    expect(typed).toEqual(["hello"]);
+  it("goes to the conversation the page named, whatever a look here has seen since", async () => {
+    expect([await say({ expected_target: target("A") }, shows("A")), await say({ pending_target: target("A"), delivery: "queue" }, shows("B"))]).toEqual([true, true]);
+    now = shows("B");
+    expect(await say({ expected_target: target("A") }, shows("B"))).toBe("pending_target_changed");
+    now = shows("A", "8:1");
+    expect(await say({ expected_target: target("A") }, shows("A", "8:1"))).toBe("pending_target_changed");
+    now = shows(null);
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe("agent_not_ready");
+    now = new Error("no answer");
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe("agent_not_ready");
+    expect(typed).toEqual(["hello", "hello"]);
+  });
+
+  it("goes without a name only where none is told, but for a command", async () => {
+    // the page showed no conversation, and one was opened there since
+    expect([await say({}, shows("A")), await say({}, shows(null)), await say({}, undefined)]).toEqual(["pending_target_changed", "pending_target_changed", "pending_target_changed"]);
+    now = shows(null);
+    expect(await say({}, shows(null))).toBe(true);
+    now = shows("A");
+    expect([await say({}, shows("A"), "/compact"), await say({}, shows("B"), "/compact")]).toEqual([true, "pending_target_changed"]);
+    expect(typed).toEqual(["hello", "/compact"]);
   });
 
   it("types nothing over a draft or into a list of Codex's own", async () => {
     screen = composer("half a thought");
-    expect(await say()).toBe("input_draft");
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe("input_draft");
     screen = ["  Select Model", "", "› 1. GPT-6.1 Sol   Strongest", "  2. GPT-6 Luna    Fast", "", "  enter select · esc back"].join("\n");
-    expect(await say()).toBe("agent_not_ready");
+    now = shows(null);
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe("agent_not_ready");
     expect(typed).toEqual([]);
   });
 
-  it("is sure of a message whose answer hides the conversation, and unsure where another took it or nothing is said", async () => {
-    afterwards = () => { same = null; };
-    expect([await say(), unsure]).toEqual([true, 0]);
-    for (const [at, after] of [false, new Error("no answer")].entries()) {
-      same = true;
-      afterwards = () => { same = after; };
-      expect([await say(), unsure]).toEqual(["submit_changed", at + 1]);
+  it("is sure of a message whose answer hides the conversation or began it, and unsure where another took it or nothing is said", async () => {
+    afterwards = () => { now = shows(null); };
+    expect(await say({ expected_target: target("A") }, shows("A"))).toBe(true);
+    now = shows(null);
+    afterwards = () => { now = shows("A"); };
+    expect([await say({}, shows(null)), unsure]).toEqual([true, 0]);
+    for (const [at, after] of [shows("B"), new Error("no answer"), null].entries()) {
+      now = shows("A");
+      afterwards = () => { now = after; };
+      expect([await say({ expected_target: target("A") }, shows("A")), unsure]).toEqual(["submit_changed", at + 1]);
     }
   });
 });

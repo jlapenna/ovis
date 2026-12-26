@@ -7,6 +7,7 @@ import type { AgentTaskStatus } from "../panes/agent-tasks.ts";
 import type { AgyStatus } from "../agents/agy/agy-status.ts";
 import type { StatusRoster } from "./status-roster.ts";
 import { claudeObservationEpoch, currentClaudePane, machineClaudePane, forgetAbsentClaudePanes, seenClaudePane } from "../agents/claude/claude-selection.ts";
+import { machineCodexPane, seenCodexPane } from "../agents/codex/machine-codex.ts";
 import type { ClaudeSubagentStatus } from "../agents/claude/claude-subagent-status.ts";
 import type { ClaudeTurnEnds } from "../agents/claude/claude-turn-ends.ts";
 import type { CodexTurnEnds } from "../agents/codex/codex-turn-ends.ts";
@@ -48,12 +49,12 @@ async function readRuntime(hub: RawSnapshotHub, current: () => boolean, read: nu
   // Recheck after every asynchronous discovery step. A late result can still
   // be returned to its caller, but cannot teach any tracker about an old pane.
   const live = () => !hub.stopped && current() && roster.current(read);
-  const overtaken = (answer: SessionSnapshot): SessionSnapshot => ({ ...answer, panes: answer.panes.map(seenClaudePane) });
+  const overtaken = (answer: SessionSnapshot): SessionSnapshot => ({ ...answer, panes: answer.panes.map((pane) => seenCodexPane(seenClaudePane(pane))) });
   const snapshot = remoteHc ? noteReportsAnswered(await sessionSnapshot()) : await readOmoSnapshot(sessionSnapshot, hub.omo, live);
   if (!live()) return overtaken(snapshot);
   if (remoteHc) {
     forgetAbsentClaudePanes(snapshot.panes, claudeEpoch);
-    const panes = await Promise.all(snapshot.panes.map(machineClaudePane));
+    const panes = await Promise.all(snapshot.panes.map(async (pane) => machineCodexPane(await machineClaudePane(pane))));
     if (!live()) return overtaken(snapshot);
     snapshot.panes = panes;
   } else {

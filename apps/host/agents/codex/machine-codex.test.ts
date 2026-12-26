@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
 import { ConversationUnavailable } from "../common/conversation-shared.ts";
+import { codexHistorySegments } from "./codex.ts";
 import { codexStatusThread, MachineCodexes } from "./machine-codex.ts";
 
 const A = "01a2b3eb-f8df-7942-89ab-015297c23281", B = "01a2b3ed-0307-7fd1-b8c2-c17088d11456", OLD = "01a20000-0307-7fd1-b8c2-c17088d11456";
@@ -21,12 +22,13 @@ it("reads the thread Codex's status line names, and none from what was said or t
 
 /** The machine, played by this PC: `machine.exec` runs the real scripts here, on a process that really runs. */
 describe.skipIf(process.platform !== "linux")("Codex's conversation on another machine of herdr-core", () => {
-  let dir: string, there: string, shown: string, sent: number[], codex: Bun.Subprocess, codexes: MachineCodexes;
+  let dir: string, there: string, shown: string, sent: number[], slow: Promise<void> | null, codex: Bun.Subprocess, codexes: MachineCodexes;
   const hc = { call: async (method: string, params: Record<string, unknown>) => {
     if (method === "terminal.get") return { foreground: { pid: codex.pid } };
     const proc = Bun.spawn(params["argv"] as string[], { env: { PATH: process.env["PATH"], HOME: "/nowhere", ...(params["env"] as Record<string, string>) }, stdout: "pipe", stderr: "ignore" });
     const [stdout, code] = await Promise.all([new Response(proc.stdout).bytes(), proc.exited]);
     sent.push(stdout.byteLength);
+    if (slow) await slow;
     return { code, timed_out: false, truncated: false, stdout: Buffer.from(stdout).toString("base64") };
   } } as unknown as Pick<HcConnection, "call">;
   const file = (thread: string) => join(there, "sessions", "2026", "12", "26", `rollout-2026-12-26T11-29-32-${thread}.jsonl`);
@@ -44,6 +46,7 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     codex = Bun.spawn(["sleep", "300"], { env: { CODEX_HOME: there } });
     codexes = new MachineCodexes(join(dir, "here"), async () => shown);
     sent = [];
+    slow = null;
   });
   afterEach(() => { codex.kill(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -94,15 +97,71 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect(sent[0]).toBeLessThan(3000);
   });
 
-  it("copies the rollout it goes on from with it, and none once it is closed", async () => {
-    write(OLD, BREAD);
-    utimesSync(file(OLD), 1, 1);
-    write(A, LAMPS, { history_base: { thread_id: OLD, end_ordinal_exclusive: 3, end_byte_offset: 10 } });
-    shown = screen(LAMPS, A);
+  it("copies all it goes on from with it, over any number of steps, and shows the newest of a thread's rollouts", async () => {
+    const segment = file(A).replace(".jsonl", `_${B}.jsonl`), base = (thread: string) => ({ history_base: { thread_id: thread, end_ordinal_exclusive: 3, end_byte_offset: 10 } });
+    write("01a10000-0307-7fd1-b8c2-c17088d11456", BREAD);
+    write(OLD, BREAD, base("01a10000-0307-7fd1-b8c2-c17088d11456"));
+    write(A, LAMPS, base(OLD));
+    renameSync(file(A), segment);
+    write(A, BREAD, base(OLD));
+    writeFileSync(segment, readFileSync(segment, "utf8").replace(OLD, A));
+    for (const [at, path] of [file("01a10000-0307-7fd1-b8c2-c17088d11456"), file(OLD), file(A), segment].entries()) utimesSync(path, at + 1, at + 1);
+    shown = screen("ok", A);
     const look = (await codexes.look(hc, "t1"))!, path = await codexes.copy(hc, look, look.rollout!);
-    expect(existsSync(path.replace(A, OLD))).toBe(true);
+    expect(look.rollout!.path).toBe(segment);
+    expect(readdirSync(dirname(path)).sort()).toEqual(readdirSync(dirname(segment)).sort());
+    expect(codexHistorySegments(path, codexes.codexHome)).toHaveLength(1);
+  });
+
+  it("finds the conversation behind any number of its subagents' newer rollouts, and sends no more than one answer holds", async () => {
+    write(A, LAMPS);
+    utimesSync(file(A), new Date(), new Date(Date.now() - 5000));
+    const id = (at: number) => `01a2b3f0-0307-7fd1-b8c2-${String(at).padStart(12, "0")}`;
+    for (let at = 0; at < 20; at++) write(id(at), BREAD, { source: { subagent: "review" }, parent_thread_id: A });
+    shown = screen(LAMPS);
+    expect((await codexes.look(hc, "t1"))!.thread).toBe(A);
+    for (let at = 20; at < 50; at++) {
+      write(id(at), "x".repeat(300_000), { base_instructions: "y".repeat(200_000) });
+      utimesSync(file(id(at)), new Date(), new Date(Date.now() - at * 1000));
+    }
+    sent = [];
+    expect((await codexes.look(hc, "t2"))!.thread).toBeNull();
+    expect(sent[0]).toBeLessThan(6_100_000);
+    // what did not fit came with the second
+    expect((await codexes.look(hc, "t2"))!.thread).toBe(A);
+  });
+
+  it("asks the machine nothing for a roster whose screen tells it, and leaves room for a message beside what runs for Chat", async () => {
+    write(A, LAMPS);
+    write(B, BREAD);
+    shown = screen(LAMPS, A);
+    const process = (await codexes.glance(hc, "t1"))!.process;
+    sent = [];
+    shown = screen(BREAD, B);
+    expect([await codexes.glance(hc, "t1"), codexes.seen("t1")!.thread, sent.length]).toEqual([{ process, thread: B }, B, 0]);
+    shown = screen(BREAD);
+    expect([(await codexes.glance(hc, "t1"))!.thread, (await codexes.glance(hc, "t1"))!.thread, sent.length]).toEqual([B, B, 1]);
+    let go = () => {};
+    slow = new Promise((done) => { go = done; });
+    sent = [];
+    const reads = Array.from({ length: 9 }, (_, at) => codexes.look(hc, `r${at}`)), message = codexes.look(hc, "t1", true);
+    while (sent.length < 5) await Bun.sleep(5);
+    expect(sent).toHaveLength(5);
+    go();
+    expect((await message)!.thread).toBe(B);
+    expect((await Promise.all(reads)).map((one) => one!.thread)).toEqual(Array(9).fill(B));
+  });
+
+  it("stops a copy under way, and leaves none, once it is closed", async () => {
+    write(A, LAMPS);
+    shown = screen(LAMPS, A);
+    const look = (await codexes.look(hc, "t1"))!;
+    let go = () => {};
+    slow = new Promise((done) => { go = done; });
+    const copy = codexes.copy(hc, look, look.rollout!).then(() => "copied", (error) => error);
     await codexes.clear(true);
+    go();
+    expect(await copy).toBeInstanceOf(ConversationUnavailable);
     expect(existsSync(codexes.codexHome)).toBe(false);
-    await expect(codexes.copy(hc, look, look.rollout!)).rejects.toBeInstanceOf(ConversationUnavailable);
   });
 });
