@@ -1,3 +1,5 @@
+import { hcMachine } from "../herdr-core/runtime.ts";
+import { machineCodexTranscript } from "../agents/codex/machine-codex.ts";
 import { remember } from "../platform/remember.ts";
 import { createHash } from "node:crypto";
 import { closeSync, readSync, realpathSync, statSync } from "node:fs";
@@ -416,6 +418,7 @@ export async function resolveTranscript(pane: HerdrPane, cwd: string, codexHome?
       }
       return { source: "agy-transcript", path: found.path, agy: found };
     }
+    if (agent === "codex" && hcMachine() !== null) return { source: "codex-transcript", ...await machineCodexTranscript(paneId) };
     if (agent === "codex") {
       const { home, placed } = await paneCodexHomePlaced(paneId, codexHome, known);
       const proofs = new Map<string, string>();

@@ -6,6 +6,7 @@ import { claudeGeneration, claudeSeen } from "../agents/claude/claude-generation
 import { machineClaudePane } from "../agents/claude/claude-selection.ts";
 import * as machine from "../agents/claude/machine-transcript.ts";
 import { agyVisit } from "../agents/agy/agy-store.ts";
+import * as machineCodex from "../agents/codex/machine-codex.ts";
 import * as machineAgy from "../agents/agy/machine-agy.ts";
 import { agyBinding, agySelection } from "../panes/agy-selection.ts";
 import * as herdr from "../herdr/client.ts";
@@ -51,7 +52,7 @@ afterEach(() => {
 
 const send = (more: { text?: string; [name: string]: unknown } = {}, mayType = () => {}, arrived?: string) => sendToMachineAgent(
   { type: "submit", id: 1, pane_id: "t1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, more.text ?? "hello",
-  { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => mayType, arrived: { claude: arrived, agy: undefined }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+  { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => mayType, arrived: { claude: arrived, agy: undefined, codex: undefined }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
 const target = async () => sessionBinding(await machineClaudePane(pane), "life")!;
 
 it("sends one message through hc to the conversation it was written for", async () => {
@@ -196,7 +197,7 @@ describe("to an Antigravity", () => {
   });
   const say = (more: Record<string, unknown> = {}, arrived = agyVisit("a1")) => sendToMachineAgent(
     { type: "submit", id: 1, pane_id: "a1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, "hello",
-    { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: arrived }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+    { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: arrived, codex: undefined }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
 
   it("goes to the conversation Chat showed, by its visit or by a target", async () => {
     const bound = agyBinding(agy, await agySelection("a1"), "life")!;
@@ -225,5 +226,49 @@ describe("to an Antigravity", () => {
     screen = ["  Done.", RULED, ">", RULED].join("\n");
     spyOn(machineAgy, "machineAgy").mockImplementation(async () => { throw new Error("no answer"); });
     expect([await say(), typed.length]).toEqual(["agent_not_ready", 0]);
+  });
+});
+
+describe("to a Codex", () => {
+  const codex = { ...pane, agent: "codex", pane_id: "c1", terminal_id: "term-c1" } as PaneInfo;
+  const composer = (row: string) => ["• Done", "", `› ${row}`, "", "  GPT-6.1 Sol high · Context 98% left", "  ? for shortcuts"].join("\n");
+  const EMPTY = composer("\u001b[2mAsk Codex to do anything\u001b[22m");
+  let same: boolean | null | Error;
+  beforeEach(() => {
+    same = true;
+    screen = EMPTY;
+    const spies = [
+      spyOn(herdr, "paneGet").mockImplementation(async () => codex as never),
+      spyOn(machineCodex, "machineCodexSame").mockImplementation(async (_pane, visit) => { if (same instanceof Error) throw same; return visit === "shown" ? same : false; }),
+    ];
+    restore.unshift(...spies.map((spy) => () => spy.mockRestore()));
+  });
+  const say = (more: Record<string, unknown> = {}, arrived: string | undefined = "shown") => sendToMachineAgent(
+    { type: "submit", id: 1, pane_id: "c1", text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, "hello",
+    { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: undefined, codex: arrived }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+
+  it("goes to the conversation Chat showed, and to no other", async () => {
+    expect(await say()).toBe(true);
+    expect([await say({}, "another"), await say({ expected_target: "any" })]).toEqual(["pending_target_changed", "pending_target_changed"]);
+    for (same of [null, new Error("no answer")]) expect(await say()).toBe("agent_not_ready");
+    expect(typed).toEqual(["hello"]);
+  });
+
+  it("types nothing over a draft or into a list of Codex's own", async () => {
+    screen = composer("half a thought");
+    expect(await say()).toBe("input_draft");
+    screen = ["  Select Model", "", "› 1. GPT-6.1 Sol   Strongest", "  2. GPT-6 Luna    Fast", "", "  enter select · esc back"].join("\n");
+    expect(await say()).toBe("agent_not_ready");
+    expect(typed).toEqual([]);
+  });
+
+  it("is sure of a message whose answer hides the conversation, and unsure where another took it or nothing is said", async () => {
+    afterwards = () => { same = null; };
+    expect([await say(), unsure]).toEqual([true, 0]);
+    for (const [at, after] of [false, new Error("no answer")].entries()) {
+      same = true;
+      afterwards = () => { same = after; };
+      expect([await say(), unsure]).toEqual(["submit_changed", at + 1]);
+    }
   });
 });

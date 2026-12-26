@@ -1,10 +1,14 @@
 import { sessionBinding } from "../../../packages/protocol/live-session.ts";
 import type { ClientMessage } from "../../../packages/protocol/protocol.ts";
 import type { PaneInfo } from "../../../packages/protocol/runtime-api.ts";
+import { inputRowState, screenFromAnsi } from "../../../packages/protocol/input-row.ts";
 import { canQueueText } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { agyBoxOnScreen } from "../agents/agy/agy-input.ts";
 import { agyOpeningVisit, agyVisit, resolveAgyStore } from "../agents/agy/agy-store.ts";
+import { machineCodexSame } from "../agents/codex/machine-codex.ts";
+import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
+import { codexOwnScreenOpen } from "../dialogs/codex.ts";
 import { closeMention } from "../agents/common/command-driver.ts";
 import { claudeInputDraft } from "../agents/claude/claude-input.ts";
 import { claudeGeneration, machineClaudeNow } from "../agents/claude/claude-selection.ts";
@@ -49,8 +53,14 @@ async function agyBoxTaken(paneId: string): Promise<HerdrError | null> {
   return box === "empty" ? null : box === null ? new HerdrError("agent_not_ready", boxMessage("Antigravity")) : new HerdrError("input_draft", AGENT_INPUT_DRAFT_MESSAGE);
 }
 
+async function codexBoxTaken(paneId: string): Promise<HerdrError | null> {
+  const colors = (await paneRead({ paneId, source: "visible", format: "ansi" })).text, text = Bun.stripANSI(colors);
+  const box = codexOwnScreenOpen(text) || codexChatInFront(text) === "side" ? "gone" : inputRowState("codex", screenFromAnsi(colors));
+  return box === "ready" ? null : box === "draft" ? new HerdrError("input_draft", AGENT_INPUT_DRAFT_MESSAGE) : new HerdrError("agent_not_ready", boxMessage("Codex"));
+}
+
 /** What the page and Ovis knew of the conversation when the message came, for one that names none. */
-interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined }
+interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; readonly codex: string | undefined }
 
 interface MachineAgent {
   readonly name: string;
@@ -67,7 +77,13 @@ const sameClaude: MachineAgent["same"] = async (pane, target, lifetime, arrived)
   return target !== undefined ? sessionBinding(now, lifetime) === target : arrived.claude !== undefined && claudeGeneration(pane.pane_id) === arrived.claude;
 };
 
+const sameCodex: MachineAgent["same"] = async (pane, target, _lifetime, arrived) =>
+  // no target is ever given out for a Codex there: its screen proves its conversation well enough for Chat, not for a task
+  target !== undefined ? false : await machineCodexSame(pane.pane_id, arrived.codex).catch(() => null);
+
 const AGENTS: Readonly<Record<string, MachineAgent>> = {
+  // the answer to the message just typed is not on the screen yet, so what does not tell the conversation then is no switch
+  codex: { name: "Codex", boxTaken: codexBoxTaken, same: sameCodex, still: (pane, _target, _lifetime, arrived) => machineCodexSame(pane.pane_id, arrived.codex).then((same) => same ?? true, () => null) },
   claude: { name: "Claude Code", boxTaken: claudeBoxTaken, same: sameClaude, still: sameClaude },
   agy: {
     name: "Antigravity", boxTaken: agyBoxTaken,
@@ -100,7 +116,7 @@ interface Send {
 }
 
 /**
- * A message to the Claude Code or Antigravity of another machine of the core: hc's own send, one call, whose paste and Enter are made
+ * A message to the Claude Code, Antigravity or Codex of another machine of the core: hc's own send, one call, whose paste and Enter are made
  * where the terminal is. The guarded paste of an agent here (composer.ts) looks at processes and the screen some eighty
  * times, which is no way to send over ssh. hc cannot hold a send to a conversation and calls an agent idle under its menus,
  * so right before the write the machine is asked whether the conversation is still the one the message was written for,
@@ -123,8 +139,9 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   const guard = (): boolean => { try { mayType(); wroteAt = performance.now(); return true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
     const [conversation, taken] = await Promise.all([agent.same(pane, target, send.lifetime(), send.arrived), agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
-    refused = conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE)
-      : conversation ? taken : targetChanged("machine-agent-changed");
+    // a menu can also hide what tells the conversation: it is what there is to close
+    refused = conversation === false ? targetChanged("machine-agent-changed")
+      : taken ?? (conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : null);
     return refused === null;
   };
   const unsure = (why: string): HerdrError => { send.uncertain(); return new HerdrError("submit_changed", why); };

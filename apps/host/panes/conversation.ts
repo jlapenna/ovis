@@ -41,6 +41,8 @@ import type { PaneScrollInfo } from "../../../packages/protocol/runtime-api.ts";
 import { servedConnection, servedStatus } from "../approvals/codex.ts";
 import type { ServedThreadSettings } from "../approvals/codex-status.ts";
 import { codexFreshSession, codexHistorySegments, defaultCodexHome, readRange, rolloutThread } from "../agents/codex/codex.ts";
+import { hcMachine } from "../herdr-core/runtime.ts";
+import { machineCodexFresh } from "../agents/codex/machine-codex.ts";
 import { codexDisplayPage } from "./codex-history-view.ts";
 import { noteCodexChat } from "./codex-chat-shown.ts";
 import { finish } from "../agents/common/codex-images.ts";
@@ -262,8 +264,9 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
       if (pane.agent === "codex" && page.before === undefined && page.since === undefined && page.from === undefined) {
         const text = await bottomViewport(paneId);
         const screen = startScreenMetadata("codex-transcript", text);
-        if (error.message === "no_session_path" && screen.model !== null && !isAgentBusy(pane.agent_status)) {
-          const fresh = await codexFreshSession(paneId, [pane.cwd ?? "", pane.foreground_cwd ?? ""], codexHome, text);
+        if (error.message === "no_session_path" && (screen.model !== null || hcMachine() !== null) && !isAgentBusy(pane.agent_status)) {
+          const fresh = hcMachine() !== null ? await machineCodexFresh(paneId, text)
+            : await codexFreshSession(paneId, [pane.cwd ?? "", pane.foreground_cwd ?? ""], codexHome, text);
           if (fresh !== null) return await notBegun("codex-transcript", fresh, screen);
         }
         if (screen.model !== null) throw new ConversationUnavailable(error.message, screen);

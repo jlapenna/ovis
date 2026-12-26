@@ -784,11 +784,12 @@ See [INSTALL.md](../INSTALL.md#2-choose-the-install-method).
 - **Worktrees:** Ovis can manage worktrees when it owns the local core's layout.
 - **Other machines:** each machine the core reaches (`hc machine add vps`, or added in the Herdr
   app) is a PC of its own in the sidebar, reached through this PC's core with nothing of Ovis
-  installed on it. Its files are read there, as its user, and so are the Chats of Claude Code and, on
-  Linux, Antigravity, where the
-  machine has `/bin/sh`: Ovis keeps a private copy of the conversation on this PC while it runs. A message
-  sent while the agent works goes into its own queue, and none can be held for later. Antigravity's Chat needs
-  `sqlite3` or `python3` on that machine.
+  installed on it. Its files are read there, as its user, and so is the Chat of Claude Code where the
+  machine has `/bin/sh`, and of Antigravity and Codex where it is Linux too: Ovis keeps a private copy of
+  the conversation on this PC while it runs. A message sent while the agent works goes to it at once, and
+  none can be held for later. Antigravity's Chat needs `sqlite3` or `python3` there. Codex's conversation is
+  told by its screen, surest with `thread-id` in its `tui.status_line`; while the screen does not tell it, Chat
+  shows the terminal's text.
   Other agents use Terminal there. Diffs, git, file search and editing are not offered for it. Temporary machines (`hc machine add --temp`) are not shown.
 
 ## Configuration
