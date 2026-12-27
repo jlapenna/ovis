@@ -63,6 +63,7 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
   if (hcMachine() === null || !plain(message)) return false;
   const paneId = message.pane_id, pane = await paneGet(paneId);
   if (!onMachineClaude(pane)) return false;
+  if (message.queue_agent !== undefined && message.queue_agent !== pane.agent) throw targetChanged("queue-agent-mismatch");
   const mayType = send.lease();
   // the queue types a held message with the guarded paste too, and would refuse it as another conversation's
   if (message.delivery === "hold") throw new HerdrError("agent_not_ready", MACHINE_HOLD_MESSAGE);
@@ -79,7 +80,9 @@ export async function sendToMachineClaude(message: Submit, text: string, send: S
   let refused: unknown, wroteAt: number | null = null;
   const guard = (): boolean => { try { mayType(); wroteAt = performance.now(); return true; } catch (error) { refused = error; return false; } };
   const confirm = async (): Promise<boolean> => {
-    const [conversation, taken] = await Promise.all([same(), boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
+    // the conversation last, right before the write: hc itself holds a send while somebody types there, and knows no conversation
+    const taken = await boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE));
+    const conversation = await same();
     refused = conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE)
       : conversation ? taken : targetChanged("machine-claude-changed");
     return refused === null;

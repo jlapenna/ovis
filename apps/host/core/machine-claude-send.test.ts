@@ -68,6 +68,22 @@ it("types nothing once the terminal shows another conversation, or the sender ma
   expect(typed).toEqual([]);
 });
 
+it("types nothing where the conversation changes while the screen is read", async () => {
+  const bound = await target();
+  const read = spyOn(herdr, "paneRead").mockImplementation(async () => { await Bun.sleep(1); session = "two"; return { text: screen } as never; });
+  restore.push(() => read.mockRestore());
+  expect(await send({ expected_target: bound })).toBe("pending_target_changed");
+  expect(typed).toEqual([]);
+});
+
+it("types no message queued for another agent", async () => {
+  await target();
+  const arrived = claudeGeneration("t1");
+  expect(await send({ delivery: "queue", queue_agent: "pi" }, undefined, arrived)).toBe("pending_target_changed");
+  expect(await send({ delivery: "queue", queue_agent: "claude" }, undefined, arrived)).toBe(true);
+  expect(typed).toEqual(["hello"]);
+});
+
 it("types nothing where the machine does not say which conversation is open", async () => {
   const bound = await target();
   const look = spyOn(machine, "machineClaude").mockImplementation(async () => { throw new Error("no answer"); });

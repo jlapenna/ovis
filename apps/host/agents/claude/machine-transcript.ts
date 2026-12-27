@@ -106,10 +106,13 @@ async function readPart(hc: Core, pid: number, copy: Copy | undefined): Promise<
 
 /** The transcripts of one machine's Claude Code, kept under `home`, its server's own home folder. */
 export class MachineTranscripts {
+  /** By path: two terminals can show one session, whose copy is one file. Each goes on from where the other left it. */
   private readonly copies = new Map<string, Copy>();
+  /** Which copy a terminal showed last. */
+  private readonly shown = new Map<string, string>();
   private readonly reading = new Map<string, Promise<string>>();
   private cleared: Promise<void> | null = null;
-  /** One write at a time: two terminals can show one session, whose copy is one file. */
+  /** One write at a time. */
   private writing: Promise<unknown> = Promise.resolve();
   private closed = false;
   constructor(private readonly home: string) {}
@@ -129,7 +132,7 @@ export class MachineTranscripts {
     const pid = (await hc.call("terminal.get", { terminal }).catch(() => null))?.foreground?.pid;
     if (typeof pid !== "number") throw new ConversationUnavailable("no_session_id");
     for (;;) {
-      const copy = this.copies.get(terminal);
+      const copy = this.copies.get(this.shown.get(terminal) ?? "");
       const { session, file } = await readPart(hc, pid, copy);
       if (file === null) throw new ConversationNotStarted(session, "claude-transcript", session);
       const folder = posix.basename(posix.dirname(file.path));
@@ -140,14 +143,18 @@ export class MachineTranscripts {
     }
   }
 
-  /** Writes what was read to the copy. False: it does not go on from the copy there is, which is then read afresh. */
+  /** Writes what was read to the copy. False: it does not go on from the copy there is, which is then read on, or afresh where it is none of that file. */
   private async keep(terminal: string, copy: Copy | undefined, path: string, file: NonNullable<Part["file"]>): Promise<boolean> {
     if (this.closed) throw new ConversationUnavailable("transcript_missing");
     let { bytes } = file;
-    this.copies.delete(terminal);
-    if (copy !== undefined && copy.path === path && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
+    const current = this.copies.get(path);
+    this.shown.set(terminal, path);
+    // another terminal's read made it or took it further meanwhile: written over, the two would start each other again
+    if (current !== undefined && current !== copy && current.identity === file.identity) return false;
+    this.copies.delete(path);
+    if (copy !== undefined && copy === current && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
       && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
-      // another terminal's read, or a write that failed half way, left it longer than this one knows
+      // a write that failed half way left it longer than is known here
       if ((await stat(path).catch(() => null))?.size !== copy.length) return false;
       bytes = bytes.subarray(copy.end.byteLength);
       if (bytes.byteLength > 0) await appendFile(path, bytes);
@@ -158,7 +165,7 @@ export class MachineTranscripts {
       await writeFile(`${path}.new`, bytes, { mode: 0o600 });
       await rename(`${path}.new`, path);
     } else return false;
-    this.copies.set(terminal, { path, identity: file.identity, length: file.from + file.bytes.byteLength, end: Buffer.from(file.bytes.subarray(-OVERLAP_BYTES)) });
+    this.copies.set(path, { path, identity: file.identity, length: file.from + file.bytes.byteLength, end: Buffer.from(file.bytes.subarray(-OVERLAP_BYTES)) });
     return true;
   }
 
@@ -167,6 +174,7 @@ export class MachineTranscripts {
     this.closed ||= last;
     const cleared = this.writing.catch(() => {}).then(() => {
       this.copies.clear();
+      this.shown.clear();
       return rm(join(this.home, ".claude", "projects"), { recursive: true, force: true });
     });
     this.writing = cleared;
