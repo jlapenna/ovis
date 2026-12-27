@@ -192,6 +192,8 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     ["empty statusLine with mode hint wrapped in its keys", "", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
     ["native footer with mode hint wrapped in its keys", "\n? for shortcuts", "> Auto mode: edits & safe commands auto-approved (shift+tab to\n  cycle)"],
     ["stacked statusLine with mode hint", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
+    ["stacked statusLine with mode hint over three rows", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
+    ["native footer with mode hint over three rows", "\n? for shortcuts", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
   ] as const)("delivers the first Chat message on hc when %s replaces or stacks the footer", (_label, tail, promptRow) => withOwner(async f => {
     const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n${promptRow}\n${rule}${tail}`;
     const afterPaste = `${banner.replace("1.6.1", "1.6.4")}\n> hello from chat\n${rule}${tail.includes("Hindsight") && !tail.includes("? for shortcuts") ? tail : tail.includes("Hindsight") ? "\nHindsight · agent-lcars::ovis" : ""}`;
@@ -227,6 +229,7 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     ["in one row", "Accept-edits mode: file edits auto-approved (shift+tab to cycle)", ""],
     ["wrapped in its keys", "Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)", ""],
     ["wrapped in its keys, over a footer", "Auto mode: edits & safe commands auto-approved (shift+tab to\n  cycle)", "\n? for shortcuts"],
+    ["over three rows, over a stacked footer", "Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis"],
     ["wrapped inside a word", "Auto mode: edits & safe commands auto-approved (shift+t\n  ab to cycle)", ""],
   ])("refuses typed mode-hint words on a start screen as input_draft (%s)", (_label, hintText, tail) => withOwner(async f => {
     const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n> ${hintText}\n${rule}${tail}`;

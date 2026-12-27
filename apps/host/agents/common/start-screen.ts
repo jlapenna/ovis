@@ -376,7 +376,8 @@ export function promptBoxEmpty(screen: string, mark: ">" | "❯", expected = "",
     if (!/^\s*\? for shortcuts(?:\s|$)/u.test(tail[0] ?? "") || AGY_TASKS_SUFFIX.test(tail[0]!.replace(AGY_USAGE_SUFFIX, ""))) return null;
     if (tail.length > 1 && (tail.length > 2 || /^\s*esc to cancel/u.test(tail[1]!) || !customStatusRow?.(tail[1]!))) return null;
   }
-  if (mark === ">" && expected && box.length === 2) return box.join("\n").trim() === "> " + expected;
+  // a narrow terminal wraps the mode hint over up to four rows
+  if (mark === ">" && expected && box.length > 1 && box.length <= 4) return box.join("\n").trim() === "> " + expected;
   return box.length === 1 && box[0]!.trim() === (expected ? mark + " " + expected : mark);
 }
 
@@ -390,7 +391,7 @@ export function promptBoxEmpty(screen: string, mark: ">" | "❯", expected = "",
 export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯", footerless = false): boolean {
   const lines = screen.trimEnd().split(/\r?\n/).map(line => line.trimEnd());
   const { top, bottom } = promptBoxRules(lines);
-  if (top < 0 || bottom - top < 2 || bottom - top > (footerless ? 5 : 3)) return false;
+  if (top < 0 || bottom - top < 2 || bottom - top > (mark === ">" ? 5 : 3)) return false;
   const live = lines.slice(top);
   const paint = ansi.split(/\r?\n/);
   while (paint.length && !Bun.stripANSI(paint.at(-1)!).trim()) paint.pop();
