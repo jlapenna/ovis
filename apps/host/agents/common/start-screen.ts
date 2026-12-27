@@ -238,23 +238,37 @@ function agyPastedDraft(rows: string[], pasted: string): boolean {
   return /^ *$/u.test(pasted.slice(at));
 }
 
+const AGY_NEW_HEADER = /Antigravity CLI (?:1\.(?:[6-9]|\d{2,})|[2-9]\d*)\.\d+\s*$/u;
+
+function agyEmptyStartBox(box: readonly string[]): boolean {
+  if (box.length === 1 && box[0]!.trim() === ">") return true;
+  return box.length <= 4 && /^\s*>\s+(?:Auto|Accept-edits|Plan|Best-of-N) mode:\s+\S/u.test(box[0]!)
+    && /^>(?:Auto|Accept-edits|Plan|Best-of-N)mode:[^()]+\(shift\+tabtocycle\)$/u.test(box.join("").replace(/\s+/gu, ""));
+}
+
 /**
  * Whether Agy has cleared its start screen and not drawn it again yet, as it does for a new width: nothing at all, or only
  * the footer of its input at rest without the box that stands right above it (1.6.2: 7 ms and 166 ms). Its own lists
  * (/model, /help, /config, ?) take that footer away.
  */
-export function agyStartScreenCleared(screen: string): boolean {
+export function agyStartScreenCleared(screen: string, customStatusRow: (row: string) => boolean = () => false): boolean {
   const rows = screen.split("\n").filter((line) => line.trim() !== "");
+  if (rows.length > 0 && !/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(rows.at(-1)!) && customStatusRow(rows.at(-1)!)) {
+    rows.pop();
+    if (rows.length === 0) return true;
+  }
   return rows.length === 0 || (/^\s*\? for shortcuts(?:\s|$)/u.test(rows.at(-1)!) && !AGY_RULE.test(rows.at(-2) ?? ""));
 }
 
 /**
  * Whether an Agy screen is its start screen with nothing said in it yet: under the last session
  * header, its banner and optional startup warning, then the composer (`>` between two full-width
- * rules) and its `? for shortcuts` footer, with no prompt, command, answer, or panel above or
- * below the composer. During a first paste on 1.6, verify the draft even if the footer disappears.
+ * rules) and its `? for shortcuts` footer (or a custom `statusLine` command's row, or none when
+ * that command prints nothing), with no prompt, command, answer, or panel above or below the
+ * composer. Without `? for shortcuts`, only an empty 1.6+ editor (bare `>` or Agy's mode hint) or
+ * the paste that just hid the footer counts.
  */
-export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
+export function agyStartScreenUnused(screen: string, pasted?: string, customStatusRow: (row: string) => boolean = () => false): boolean {
   const all = screen.split("\n");
   let header = all.length - 1;
   while (header >= 0 && !AGY_HEADER.test(all[header]!)) header--;
@@ -263,9 +277,15 @@ export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
   let end = visible.length - 1;
   while (end >= 0 && visible[end]!.trim() === "") end--;
   if (end < 2) return false;
+  if (!/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(visible[end]!) && customStatusRow(visible[end]!)) {
+    end--;
+    while (end >= 0 && visible[end]!.trim() === "") end--;
+    if (end < 2) return false;
+  }
   const last = visible[end]!;
   const footer = /^\s*\? for shortcuts(?:\s|$)/u.test(last);
-  const firstPaste = pasted !== undefined && /Antigravity CLI 1\.6\.\d+\s*$/u.test(all[header]!);
+  const modern = AGY_NEW_HEADER.test(all[header]!);
+  const firstPaste = pasted !== undefined && modern;
   // The right-aligned mode, model and effort can remain after the left hint disappears.
   const modelOnly = firstPaste && /^ {2,}\S/u.test(last) && !/^\s*esc to cancel\b/iu.test(last)
     && !AGY_TASKS_SUFFIX.test(last.replace(AGY_USAGE_SUFFIX, "")) && agyScreen([last]).model !== null;
@@ -279,9 +299,9 @@ export function agyStartScreenUnused(screen: string, pasted?: string): boolean {
     if (modelOnly && Bun.stringWidth(last) !== Bun.stringWidth(visible[lower]!)) return false;
     return visible[upper] === visible[lower] && agyPastedDraft(visible.slice(upper + 1, lower), pasted);
   }
-  if (!footer) return false;
   const box = visible.slice(upper + 1, lower).filter((line) => line.trim() !== "");
-  return box.length > 0 && AGY_PROMPT.test(box[0]!) && box.slice(1).every((line) => /^\s{2,}\S/u.test(line));
+  if (box.length === 0 || !AGY_PROMPT.test(box[0]!) || !box.slice(1).every((line) => /^\s{2,}\S/u.test(line))) return false;
+  return footer || (modern && visible[upper] === visible[lower] && agyEmptyStartBox(box));
 }
 
 /** OpenCode's logo as its home screen draws it (2.0.32 to 2.2.2): "open" and "code" side by side, or, in a narrow pane, "open" over "code". */
@@ -355,13 +375,15 @@ export function promptBoxEmpty(screen: string, mark: ">" | "❯", expected = "",
 
 /**
  * Require Agy's mode hint to match the muted "for shortcuts" label on one
- * paint, aligned with the live box and footer. A colorless read,
- * mixed styles, or a matching row elsewhere in the history proves nothing.
+ * paint, aligned with the live box and footer (or one uniform muted style
+ * across the hint when `footerless` allows a `statusLine` start screen
+ * without that label). A colorless read, mixed styles, or a matching row
+ * elsewhere in the history proves nothing.
  */
-export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯"): boolean {
+export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯", footerless = false): boolean {
   const lines = screen.trimEnd().split(/\r?\n/).map(line => line.trimEnd());
   const { top, bottom } = promptBoxRules(lines);
-  if (top < 0 || bottom - top < 2 || bottom - top > 3) return false;
+  if (top < 0 || bottom - top < 2 || bottom - top > (footerless ? 5 : 3)) return false;
   const live = lines.slice(top);
   const paint = ansi.split(/\r?\n/);
   while (paint.length && !Bun.stripANSI(paint.at(-1)!).trim()) paint.pop();
@@ -371,13 +393,20 @@ export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯
   if (rows.length !== live.length || rows.some((row, i) => row.text !== live[i])) return false;
 
   const footer = rows.slice(bottom - top + 1).find(row => row.text.trim() !== "");
-  if (!footer || !/^\s*\? for shortcuts(?:\s|$)/u.test(footer.text)) return false;
-  const start = footer.text.indexOf("for shortcuts");
-  const label = footer.cells.slice(start, start + "for shortcuts".length);
-  const muted = label[0];
-  if (!muted || (!muted.fg && !muted.dim)) return false;
-  const matches = (cell: ScreenCell) => !cell.char.trim() || (cell.fg === muted.fg && cell.dim === muted.dim);
-  if (!label.every(matches)) return false;
+  let muted: ScreenCell | undefined;
+  if (footer && /^\s*\? for shortcuts(?:\s|$)/u.test(footer.text)) {
+    const start = footer.text.indexOf("for shortcuts");
+    const label = footer.cells.slice(start, start + "for shortcuts".length);
+    muted = label[0];
+    if (!muted || (!muted.fg && !muted.dim)) return false;
+    if (!label.every(cell => !cell.char.trim() || (cell.fg === muted!.fg && cell.dim === muted!.dim))) return false;
+  } else if (footerless) {
+    const firstPrefix = rows[1]?.text.match(/^\s*[>❯] /u)?.[0];
+    muted = firstPrefix ? rows[1]!.cells.slice(firstPrefix.length).find(cell => Boolean(cell.char.trim())) : undefined;
+    if (!muted || ((!muted.fg || muted.fgDefault) && !muted.dim)) return false;
+  } else return false;
+  const style = muted;
+  const matches = (cell: ScreenCell) => !cell.char.trim() || (cell.fg === style.fg && cell.dim === style.dim);
   return rows.slice(1, bottom - top).every((row, index) => {
     const prefix = index === 0 ? row.text.match(/^\s*[>❯] /u)?.[0] : "  ";
     return !!prefix && (index !== 0 || prefix.trim() === mark) && row.text.startsWith(prefix)

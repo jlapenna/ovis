@@ -8,6 +8,7 @@ import { argvOf } from "../../platform/linux-process.ts";
 import { probeProcess } from "../../platform/process-owner.ts";
 import { recentProcessTable } from "../common/agent-processes.ts";
 import { descendantProcesses, type ProcessRow } from "../../platform/windows-processes.ts";
+import { isCustomAgyStatusRow } from "../../dialogs/agy.ts";
 import { agyStartScreenUnused } from "../common/start-screen.ts";
 
 export interface AgyStore {
@@ -201,12 +202,12 @@ function agyStartedOnNoSession(owner: { pid: number; argv?: string[] | null }): 
  * Keep the same banner, rules, footer and whole-box checks as for visible text.
  */
 function agyFirstScreen(screen: string, pasted?: string): boolean {
-  if (agyStartScreenUnused(screen, pasted)) return true;
+  if (agyStartScreenUnused(screen, pasted, isCustomAgyStatusRow)) return true;
   if (!pasted || !screen.includes("[Pasted text #1 ")) return false;
   const lines = pasted.split("\n");
-  if (lines.length > 1 && agyStartScreenUnused(screen, `[Pasted text #1 +${lines.length} lines]`)) return true;
+  if (lines.length > 1 && agyStartScreenUnused(screen, `[Pasted text #1 +${lines.length} lines]`, isCustomAgyStatusRow)) return true;
   return lines.length <= 15 && lines.some(line => Array.from(line).length > 1000)
-    && agyStartScreenUnused(screen, `[Pasted text #1 ${Array.from(pasted).length} chars]`);
+    && agyStartScreenUnused(screen, `[Pasted text #1 ${Array.from(pasted).length} chars]`, isCustomAgyStatusRow);
 }
 
 export async function agyFreshSession(pane: Pick<HerdrPane, "agent" | "pane_id">, screen: string, pasted?: string): Promise<string | null> {

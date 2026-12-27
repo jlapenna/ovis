@@ -184,4 +184,54 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
       expect(f.replies).toMatchObject([{ ok: false }]);
     }));
   }
+
+  it.each([
+    ["empty statusLine", "", ">"],
+    ["empty statusLine with mode hint", "", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
+    ["Hindsight statusLine with mode hint", "\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
+    ["stacked statusLine with mode hint", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
+  ] as const)("delivers the first Chat message on hc when %s replaces or stacks the footer", (_label, tail, promptRow) => withOwner(async f => {
+    const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n${promptRow}\n${rule}${tail}`;
+    const afterPaste = `${banner.replace("1.6.1", "1.6.4")}\n> hello from chat\n${rule}${tail.includes("Hindsight") && !tail.includes("? for shortcuts") ? tail : tail.includes("Hindsight") ? "\nHindsight · agent-lcars::ovis" : ""}`;
+    const hintText = promptRow.slice(2);
+    const read = herdr.paneRead;
+    using _ansi = spyOn(herdr, "paneRead").mockImplementation(async (request, ...args) => {
+      const reply = await read(request, ...args);
+      if (f.writes.length || request.format !== "ansi" || !hintText) return reply;
+      const muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
+      return { ...reply, text: reply.text.replace(hintText, muted(hintText)).replace("? for shortcuts", muted("? for shortcuts")) };
+    });
+    // Brand-new pane never yet visited before the first Chat submit arrives, then queued/targeted send on hc.
+    f.unwritten(() => f.writes.length ? afterPaste : startScreen);
+    await f.delivery.pendingFrames.submit(f.connect(), {
+      type: "submit", id: 1, pane_id: f.id, delivery: "immediate",
+      text: "hello from chat", payload: "hello from chat",
+    });
+    await f.settle();
+    expect(f.replies).toMatchObject([{ ok: true }]);
+    expect(f.writes).toEqual(["A:agent.prompt:hello from chat"]);
+
+    f.replies.length = 0;
+    f.writes.length = 0;
+    await f.withCore(async () => {
+      await submit(f, "hello from chat", afterPaste, startScreen);
+      return 0;
+    }, () => {});
+    expect(f.replies).toMatchObject([{ ok: true }]);
+    expect(f.writes).toEqual(["A:hc.input:\x1b[200~hello from chat\x1b[201~", "A:hc.input:\r"]);
+  }, { fresh: true }));
+
+  it("refuses typed mode-hint words on a footerless start screen as input_draft", () => withOwner(async f => {
+    const hintText = "Accept-edits mode: file edits auto-approved (shift+tab to cycle)";
+    const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n> ${hintText}\n${rule}`;
+    const read = herdr.paneRead;
+    using _ansi = spyOn(herdr, "paneRead").mockImplementation(async (request, ...args) => {
+      const reply = await read(request, ...args);
+      if (request.format !== "ansi") return reply;
+      return { ...reply, text: reply.text.replace(hintText, `\x1b[39m${hintText}\x1b[0m`) };
+    });
+    await submit(f, "hello", box("hello"), startScreen);
+    expect(f.replies).toMatchObject([{ ok: false, code: "input_draft" }]);
+    expect(f.writes).toEqual([]);
+  }));
 });

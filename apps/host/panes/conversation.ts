@@ -272,7 +272,12 @@ async function readPaneConversation(paneId: string, codexHome?: string, page: Co
         // the model comes from the frame proven to be the unused start screen, not a later read
         const text = await agyStartScreen(paneId);
         const fresh = await agyFreshSession(pane, text);
-        if (fresh !== null) return await notBegun("agy-transcript", fresh, startScreenMetadata("agy-transcript", text));
+        if (fresh !== null) {
+          const lines = text.split("\n");
+          while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
+          if (lines.length > 1 && !/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(lines.at(-1)!) && isCustomAgyStatusRow(lines.at(-1)!)) lines.pop();
+          return await notBegun("agy-transcript", fresh, startScreenMetadata("agy-transcript", lines.join("\n")));
+        }
       }
       // an OpenCode at its home screen, which herdr reports no session for until the first prompt (#3600)
       if (pane.agent === "opencode" && (pane.agent_session == null || pane.agent_session.source === OPENCODE_LAST_SEEN_SOURCE) && error.message === "no_session_id" && page.before === undefined && page.since === undefined && page.from === undefined && !isAgentBusy(pane.agent_status)) {
