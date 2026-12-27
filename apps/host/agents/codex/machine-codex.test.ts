@@ -29,9 +29,9 @@ it("reads the thread Codex's status line names, and none from what was said or t
 
 /** The machine, played by this PC: `machine.exec` runs the real scripts here, on a process that really runs. */
 describe.skipIf(process.platform !== "linux")("Codex's conversation on another machine of herdr-core", () => {
-  let dir: string, there: string, shown: string, sent: number[], slow: Promise<void> | null, codex: Bun.Subprocess, codexes: MachineCodexes;
+  let dir: string, there: string, shown: string, front: boolean, sent: number[], slow: Promise<void> | null, codex: Bun.Subprocess, codexes: MachineCodexes;
   const hc = { call: async (method: string, params: Record<string, unknown>) => {
-    if (method === "terminal.get") return { foreground: { pid: codex.pid } };
+    if (method === "terminal.get") return { foreground: front ? { pid: codex.pid } : null };
     const proc = Bun.spawn(params["argv"] as string[], { env: { PATH: process.env["PATH"], HOME: "/nowhere", ...(params["env"] as Record<string, string>) }, stdout: "pipe", stderr: "ignore" });
     const [stdout, code] = await Promise.all([new Response(proc.stdout).bytes(), proc.exited]);
     sent.push(stdout.byteLength);
@@ -54,6 +54,7 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     codexes = new MachineCodexes(join(dir, "here"), async () => shown);
     sent = [];
     slow = null;
+    front = true;
   });
   afterEach(() => { codex.kill(); rmSync(dir, { recursive: true, force: true }); });
 
@@ -251,6 +252,23 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     await codexes.glance(hc, "t1");
     go();
     expect([(await old)!.thread, codexes.seen("t1")!.thread]).toEqual([A, B]);
+  });
+
+  it("lets no look that waited for the machine bring back a Codex a later one saw gone", async () => {
+    shown = screen(LAMPS, A);
+    await codexes.glance(hc, "t1");
+    let go = () => {};
+    slow = new Promise((done) => { go = done; });
+    sent = [];
+    const old = codexes.look(hc, "t1");
+    while (sent.length < 1) await Bun.sleep(5);
+    front = false;
+    expect(await codexes.look(hc, "t1")).toBeNull();
+    go();
+    expect([(await old)!.thread, codexes.seen("t1")]).toEqual([A, undefined]);
+    front = true;
+    slow = null;
+    expect([(await codexes.glance(hc, "t1"))!.thread, codexes.seen("t1")!.thread]).toEqual([A, A]);
   });
 
   it("keeps the conversation's name for the roster under a menu, and not for a message", async () => {

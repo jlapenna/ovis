@@ -157,6 +157,8 @@ export class MachineCodexes {
   private running = 0;
   private readonly queued: (() => void)[] = [];
   private readonly last = new Map<string, MachineCodexShown & { pid: number; looked: number; at: number }>();
+  /** The last look that found no process in front of a terminal. */
+  private readonly gone = new Map<string, number>();
   private looks = 0;
   private readonly glances = new Map<string, Promise<MachineCodexShown | null>>();
   constructor(private readonly home: string, private readonly screen: (terminal: string) => Promise<string>) {}
@@ -177,7 +179,7 @@ export class MachineCodexes {
     const run = (async () => {
       const front = await this.front(hc, terminal), last = this.last.get(terminal);
       if (front !== null && last?.pid === front.pid) return this.note(terminal, { process: last.process, thread: statusThread(front.screen) }, front);
-      return await this.ask(hc, terminal, front, false) && this.seen(terminal)!;
+      return await this.ask(hc, terminal, front, false) && (this.seen(terminal) ?? null);
     })().finally(() => this.glances.delete(terminal));
     this.glances.set(terminal, run);
     return run;
@@ -187,6 +189,8 @@ export class MachineCodexes {
     const before = this.last.get(terminal);
     // one that began earlier, and waited for the machine
     if (before !== undefined && before.at > front.at) return before;
+    if ((this.gone.get(terminal) ?? 0) > front.at) return { process, thread: told };
+    this.gone.delete(terminal);
     // only while it is looked at: another conversation may have been opened, with a menu of its own, when nobody did
     const kept = before?.process === process && !codexBoxShown(front.screen) && Date.now() - before.looked < KEPT_MS ? before.thread : null;
     const now = { process, thread: told ?? kept, pid: front.pid, looked: Date.now(), at: front.at };
@@ -200,7 +204,11 @@ export class MachineCodexes {
     const at = ++this.looks;
     const [front, screen] = await Promise.all([hc.call("terminal.get", { terminal }), this.screen(terminal)]), pid = front.foreground?.pid;
     if (typeof pid === "number") return { pid, screen, at };
+    if ((this.last.get(terminal)?.at ?? 0) > at) return null;
     this.last.delete(terminal);
+    this.gone.delete(terminal);
+    this.gone.set(terminal, at);
+    if (this.gone.size > 256) this.gone.delete(this.gone.keys().next().value!);
     return null;
   }
 
