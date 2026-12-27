@@ -97,7 +97,8 @@ tail -c "+$((from + 1))" <&3 | head -c "$4"`;
 interface Rollout { path: string; identity: string; size: number; header: string }
 interface Copy { identity: string; length: number; end: Buffer }
 
-interface Front { pid: number; screen: string }
+/** `at`: its place among all looks, by when each began. */
+interface Front { pid: number; screen: string; at: number }
 
 export interface MachineCodex {
   /** The process in front, by its pid and start. */
@@ -119,12 +120,15 @@ export interface MachineCodex {
 
 /**
  * The thread Codex's status line names: one of its ` · ` parts, in the last rows, under the composer. A pasted draft
- * stands there too, but no message is typed over a draft, and what it names is no rollout this Codex shows.
+ * stands there too, but no message is typed over a draft, and what it names is no rollout this Codex shows. A line that
+ * holds the thread alone counts only under the empty row that ends the composer, as a draft can hold such a row.
  */
 export function codexStatusThread(screen: string): string | null {
+  const lines = screen.trimEnd().split("\n"), gap = findLastIndex(lines, (row) => row.trim() === "");
+  const foot = gap > findLastIndex(lines, (row) => /^›(?:\s|$)/u.test(row)) ? lines.slice(gap + 1) : [];
   const rows = screen.split("\n").filter((row) => row.trim() !== ""), composer = findLastIndex(rows, (row) => /^›(?:\s|$)/u.test(row));
   if (composer < 0) return null;
-  const named = rows.slice(Math.max(composer + 1, rows.length - 3)).filter((row) => row.includes(" · "))
+  const named = rows.slice(Math.max(composer + 1, rows.length - 3)).filter((row) => row.includes(" · ") || foot.includes(row))
     .flatMap((row) => row.split(" · ").map((part) => part.trim()).filter((part) => UUID.test(part)));
   return named.length === 1 ? named[0]!.toLowerCase() : null;
 }
@@ -152,7 +156,8 @@ export class MachineCodexes {
   private closed = false;
   private running = 0;
   private readonly queued: (() => void)[] = [];
-  private readonly last = new Map<string, MachineCodexShown & { pid: number; looked: number }>();
+  private readonly last = new Map<string, MachineCodexShown & { pid: number; looked: number; at: number }>();
+  private looks = 0;
   private readonly glances = new Map<string, Promise<MachineCodexShown | null>>();
   constructor(private readonly home: string, private readonly screen: (terminal: string) => Promise<string>) {}
 
@@ -180,9 +185,11 @@ export class MachineCodexes {
 
   private note(terminal: string, { process, thread: told }: MachineCodexShown, front: Front): MachineCodexShown {
     const before = this.last.get(terminal);
+    // one that began earlier, and waited for the machine
+    if (before !== undefined && before.at > front.at) return before;
     // only while it is looked at: another conversation may have been opened, with a menu of its own, when nobody did
     const kept = before?.process === process && !codexBoxShown(front.screen) && Date.now() - before.looked < KEPT_MS ? before.thread : null;
-    const now = { process, thread: told ?? kept, pid: front.pid, looked: Date.now() };
+    const now = { process, thread: told ?? kept, pid: front.pid, looked: Date.now(), at: front.at };
     this.last.delete(terminal);
     this.last.set(terminal, now);
     if (this.last.size > 256) this.last.delete(this.last.keys().next().value!);
@@ -190,8 +197,9 @@ export class MachineCodexes {
   }
 
   private async front(hc: Core, terminal: string): Promise<Front | null> {
+    const at = ++this.looks;
     const [front, screen] = await Promise.all([hc.call("terminal.get", { terminal }), this.screen(terminal)]), pid = front.foreground?.pid;
-    if (typeof pid === "number") return { pid, screen };
+    if (typeof pid === "number") return { pid, screen, at };
     this.last.delete(terminal);
     return null;
   }
@@ -230,6 +238,12 @@ export class MachineCodexes {
     return found;
   }
 
+  /** Names a conversation nothing was said in yet: by the thread the status line names, else a start screen nobody used. */
+  async unwritten(hc: Core, terminal: string): Promise<string | null> {
+    const codex = await this.look(hc, terminal).catch(() => null);
+    return codex?.fresh ? `unwritten:codex:${codex.thread ?? `${terminal}:${codex.process}`}` : null;
+  }
+
   /** The conversation the terminal shows, as a file here. */
   async transcript(hc: Core, terminal: string): Promise<string> {
     const codex = await this.look(hc, terminal);
@@ -242,7 +256,7 @@ export class MachineCodexes {
    * was not named yet: in the new one the same process shows now. Codex writes a message some time after it takes it.
    */
   async recorded(hc: Core, terminal: string, text: string, was: Before, within = RECORDED_MS): Promise<boolean> {
-    const words = (said: string) => said.replace(/\s+/g, " ").trim();
+    const written = (said: string) => said.replace(/\r\n?/g, "\n").trim();
     for (const end = Date.now() + within; Date.now() < end; await Bun.sleep(300)) {
       const codex = await this.look(hc, terminal).catch(() => undefined);
       if (codex === undefined) continue;
@@ -258,7 +272,7 @@ export class MachineCodexes {
       const since = asked.filter((turn) => Date.parse(turn.ts ?? "") >= was.now);
       if (since.length === 0 && (was.thread !== null || asked.length === 0)) continue;
       return since.length === 1 && (was.thread !== null || asked.length === 1)
-        && words(since[0]!.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")) === words(text);
+        && written(since[0]!.parts.flatMap((part) => part.kind === "text" ? [part.text] : []).join("\n")) === written(text);
     }
     return false;
   }
@@ -387,10 +401,5 @@ export async function machineCodexTranscript(paneId: string): Promise<{ path: st
 /** MachineCodexes.recorded, for terminal `paneId`. */
 export const machineCodexRecorded = (paneId: string, text: string, was: Before): Promise<boolean> => own().recorded(coreConnection(), paneId, text, was);
 
-/** A Codex there whose conversation is not written yet: the one its status line names, else a start screen nobody used. */
-export async function machineCodexFresh(paneId: string): Promise<string | null> {
-  const codex = await own().look(coreConnection(), paneId).catch(() => null);
-  if (codex === null || codex.rollout !== null) return null;
-  if (codex.thread !== null) return `unwritten:codex:${codex.thread}`;
-  return codex.fresh ? `unwritten:codex:${paneId}:${codex.process}` : null;
-}
+/** MachineCodexes.unwritten, for terminal `paneId`. */
+export const machineCodexFresh = (paneId: string): Promise<string | null> => own().unwritten(coreConnection(), paneId);

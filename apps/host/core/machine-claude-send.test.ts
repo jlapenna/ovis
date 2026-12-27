@@ -80,6 +80,12 @@ it("types nothing where the machine does not say which conversation is open", as
   expect(typed).toEqual([]);
 });
 
+it("types nothing for a queue request that names another agent than the one there now", async () => {
+  const bound = await target();
+  expect([await send({ expected_target: bound, delivery: "queue", queue_agent: "codex" }), typed.length]).toEqual(["pending_target_changed", 0]);
+  expect([await send({ expected_target: bound, delivery: "queue", queue_agent: "claude" }), typed.length]).toEqual([true, 1]);
+});
+
 it("says that a message cannot be held there", async () => {
   expect(await send({ delivery: "hold" })).toBe("agent_not_ready");
   expect(typed).toEqual([]);

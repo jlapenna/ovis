@@ -169,6 +169,7 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   const paneId = message.pane_id, pane = await paneGet(paneId);
   const agent = machineAgent(pane);
   if (agent === undefined) return false;
+  if (message.queue_agent !== undefined && message.queue_agent !== pane.agent) throw targetChanged("queue-agent-mismatch");
   const mayType = send.lease();
   // the queue types a held message with the guarded paste too, and would refuse it as another conversation's
   if (message.delivery === "hold") throw new HerdrError("agent_not_ready", holdMessage(agent.name));

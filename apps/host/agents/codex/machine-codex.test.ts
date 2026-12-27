@@ -16,6 +16,12 @@ const screen = (answer: string, thread?: string) => ["  >_ OpenAI Codex (v0.180.
 it("reads the thread Codex's status line names, and none from what was said or typed", () => {
   expect(codexStatusThread(screen(LAMPS, A))).toBe(A);
   expect(codexStatusThread(screen(LAMPS))).toBeNull();
+  // `tui.status_line = ["thread-id"]`, and the same row in a draft
+  const alone = (draft: string[], status: string[]) => ["• ok", "", "› Look at", ...draft, "", ...status, "  ← for agents · ? for shortcuts"].join("\n");
+  expect(codexStatusThread(alone([], [`  ${A}`]))).toBe(A);
+  expect(codexStatusThread(alone([`  ${B}`], [`  ${A}`]))).toBe(A);
+  expect(codexStatusThread(alone([`  ${B}`], []))).toBeNull();
+  expect(codexStatusThread(`› Look at\n  ${B}`)).toBeNull();
   expect(codexStatusThread(screen(`${A} · is the thread`))).toBeNull();
   expect(codexStatusThread([`  ${A} · GPT-6.1 Sol`, "  8. GPT-6 Luna", "  enter select · esc back"].join("\n"))).toBeNull();
 });
@@ -88,8 +94,11 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect(await fresh()).toBe(false);
     shown = blank();
     mkdirSync(dirname(file(A)), { recursive: true });
+    expect(await codexes.unwritten(hc, "t1")).toBe(`unwritten:codex:${A}`);
     writeFileSync(`${file(A)}.zst`, "");
     expect(await fresh()).toBe(false);
+    // it was begun, though it cannot be read: Chat greets nobody there
+    expect(await codexes.unwritten(hc, "t1")).toBeNull();
     rmSync(`${file(A)}.zst`);
     // the user's own home, not that of the shell which looks
     for (const [env, args, is] of [[{ HOME: dir }, [], false], [{ CODEX_HOME: there }, ["--remote", "ws://x"], false], [{ CODEX_HOME: there }, [], true]] as const) {
@@ -128,11 +137,11 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     expect(Math.abs(Date.now() - now)).toBeLessThan(10_000);
     const recorded = (text: string, was: Partial<Before> = {}, within?: number) => codexes.recorded(hc, "t1", text, { process, thread: A, now: sent, rollout: null, ...was }, within);
     expect(await recorded("Go on", {}, 1)).toBe(false);
-    const late = recorded("Go  on\n");
+    const late = recorded("Go on\n");
     write(A, LAMPS);
     expect([await late, await recorded("Go on", { thread: null })]).toEqual([true, true]);
     // another text, conversation or Codex, and one of before the message
-    expect([await recorded("Go off"), await recorded("Go on", { thread: B }), await recorded("Go on", { process: "1:x" }), await recorded("Go on", { thread: null, now: sent + 1000 })]).toEqual([false, false, false, false]);
+    expect([await recorded("Go  on"), await recorded("Go off"), await recorded("Go on", { thread: B }), await recorded("Go on", { process: "1:x" }), await recorded("Go on", { thread: null, now: sent + 1000 })]).toEqual([false, false, false, false, false]);
     write(A, LAMPS, { forked_from_id: B });
     again();
     expect(await recorded("Go on", { thread: null })).toBe(false);
@@ -227,6 +236,20 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
     go();
     expect((await message)!.thread).toBe(B);
     expect((await Promise.all(reads)).map((one) => one!.thread)).toEqual(Array(9).fill(B));
+  });
+
+  it("lets no look that waited for the machine take back what a later one saw", async () => {
+    shown = screen(LAMPS, A);
+    await codexes.glance(hc, "t1");
+    let go = () => {};
+    slow = new Promise((done) => { go = done; });
+    sent = [];
+    const old = codexes.look(hc, "t1");
+    while (sent.length < 1) await Bun.sleep(5);
+    shown = screen(BREAD, B);
+    await codexes.glance(hc, "t1");
+    go();
+    expect([(await old)!.thread, codexes.seen("t1")!.thread]).toEqual([A, B]);
   });
 
   it("keeps the conversation's name for the roster under a menu, and not for a message", async () => {
