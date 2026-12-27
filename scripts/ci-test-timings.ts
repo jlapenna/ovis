@@ -6,7 +6,7 @@
  */
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { longestFirst, shardScripts } from "./ci-browser-parallel.ts";
 import { gh, lastAttemptArtifacts, refreshRequest, refreshTimings } from "./ci-browser-timings.ts";
 
@@ -14,9 +14,9 @@ const repo = join(import.meta.dir, "..");
 const TABLE = "scripts/ci-test-timings.json";
 const BUILD_AND_RELEASE_GUARDS_WORKER_SECONDS = 150;
 /**
- * The unit files that type-check the whole checkout themselves (several full `tsc` builds, about 4 GiB each), which
- * run in a part other than Fast checks' first: that part runs `bun run typecheck` and `bun run lint` (tsgolint, about
- * 5 GiB) beside its unit files, and both with this file outgrew a 12 GiB runner, whose kernel then killed a type
+ * The unit files that type-check the whole checkout themselves (several full typecheck builds), which
+ * run in a part other than Fast checks' first: that part runs `bun run typecheck` and `bun run lint`
+ * beside its unit files, and both with this file outgrew a 12 GiB runner, whose kernel then killed a type
  * checker (run 50141694393).
  */
 const WHOLE_CHECKOUT_TYPE_CHECKS: ReadonlySet<string> = new Set(["scripts/typecheck.test.ts"]);
@@ -24,8 +24,8 @@ const WHOLE_CHECKOUT_TYPE_CHECKS: ReadonlySet<string> = new Set(["scripts/typech
 export const CHECK_ARTIFACT = /^((?:check-fast|integration-logs)(?:-\d+)?-\d+)-(\d+)$/;
 
 export function testFiles(cwd = repo): string[] {
-  const roots = ["apps/web/src", "server", "scripts", "apps/telemetry", "apps/push-relay", "apps/relay", "apps/host", "apps/cli", "apps/tui", "packages"];
-  return roots.flatMap((root) => [...new Bun.Glob(`${root}/**/*.test.{ts,tsx}`).scanSync({ cwd })]).sort();
+  const roots = ["apps/web/src", "server", "scripts", "apps/telemetry", "apps/push-relay", "apps/relay", "apps/host", "apps/cli", "packages", "next"];
+  return roots.flatMap((root) => [...new Bun.Glob(`${root}/**/*.test.{ts,tsx}`).scanSync({ cwd })]).map((file) => file.replaceAll(sep, "/")).sort();
 }
 
 /** The suite's files; `shard` ("k/n", CI's INTEGRATION_SHARD or UNIT_SHARD) keeps the run's k-th part by `timings`. */

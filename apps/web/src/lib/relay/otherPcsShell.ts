@@ -1,28 +1,22 @@
-import { rosterPath } from "@ovis/sdk/host";
-import { LOCAL_MACHINE, type Machine } from "../../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE } from "../../../../../packages/protocol/machines.ts";
 import type { TelemetryOpenWay } from "../../../../../packages/protocol/telemetry.ts";
 import { usageCounters } from "../usageCounters.ts";
-import { collapsedKey } from "../../components/MachineHeader.tsx";
-import { accountDevice, withAccountDevice } from "../account/accountDevice.ts";
+import { accountDevice, withAccountDevice } from "../../../../../next/bridge/lib/account/accountDevice.ts";
 import type { SignInKey } from "../../../../../packages/account/store.ts";
-import type { PcNameSources } from "../pcNames.ts";
-import { serverIdOfPath } from "../shellMode.ts";
-import { keepRosterFeed } from "../rosterFeed.ts";
-import { RosterLedger } from "../rosterLedger.ts";
-import { machineWithPaneStatus } from "../snapshot.ts";
-import { defaultUrl } from "../socketUrl.ts";
-import { currentSurface } from "../telemetrySurface.ts";
-import { HerdrSocket } from "../ws.ts";
-import type { RelaySocket } from "./channel.ts";
-import { indexedDeviceStore } from "./device.ts";
+import type { PcNameSources } from "../../../../../next/bridge/lib/pcNames.ts";
+import { serverIdOfPath } from "../../../../../next/bridge/lib/shellMode.ts";
+import type { RelaySocket } from "../../../../../next/bridge/lib/relay/channel.ts";
+import { indexedDeviceStore } from "../../../../../next/bridge/lib/relay/device.ts";
+import { pagePcDeps } from "./pagePcDeps.ts";
 import { OtherPcs, type AccountOtherPc, type OtherPcsDeps } from "./otherPcs.ts";
 import { accountOpenablePcs, accountOtherRows } from "./pcPick.ts";
-import { pairingTakesOver } from "./pcHub.ts";
-import type { ProbeTarget } from "./pcStatus.ts";
+import { pairingTakesOver } from "../../../../../next/bridge/lib/relay/pcHub.ts";
+import type { ProbeTarget } from "../../../../../next/bridge/lib/relay/pcStatus.ts";
+import { askRefusingPcVersion } from "../../../../../next/bridge/lib/relay/pcVersion.ts";
 import { forgetOfflineFinding, keepFinding } from "./keptPcFacts.ts";
-import { markPcRemoved } from "./removedPcs.ts";
-import { failureOf, forgetsDevice, offerOf, type AccountView } from "./shellState.ts";
-import { openRelayTransport } from "./transport.ts";
+import { markPcRemoved } from "../../../../../next/bridge/lib/relay/removedPcs.ts";
+import { accountKeyFailure, failureOf, forgetsDevice, offerOf, type AccountView } from "../../../../../next/bridge/lib/relay/shellState.ts";
+import { openRelayTransport } from "../../../../../next/bridge/lib/relay/transport.ts";
 
 /**
  * The hosted app's list of other PCs (otherPcs.ts) on the page of a PC: each opens as the PC's own page would, on the
@@ -48,6 +42,7 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
     if (pagePc !== null) pagePc = { ...pagePc, accountLabel: undefined };
   };
   const deps: OtherPcsDeps = {
+    ...pagePcDeps(),
     open: async (serverId, signal, fatal) => {
       const device = await indexedDeviceStore.get(serverId);
       // the key signed in now, of the account that listed the PC: a sign-out or another account since opens nothing
@@ -79,57 +74,16 @@ export function shellOtherPcs({ label, directSocket, directTailnet, account, ope
       const offer = { v: 1 as const, server_id: serverId, server_public_key: accountWay.server_public_key, relay: accountWay.relay, ...(accountWay.name ? { name: accountWay.name } : {}) };
       let opened: Awaited<ReturnType<typeof open>>;
       try {
-        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: fatal, ...direct });
+        opened = await open(offer, { store: withAccountDevice(indexedDeviceStore, accountDevice(offer, accountWay.key.key)), accountOpensAll: true, label, signal, onAssigned: onAssigned(offer), onFatal: (error) => { fatal(accountKeyFailure(error, true)); }, ...direct });
       } catch (error) {
         if (paired !== undefined && pairingTakesOver(error)) return byPairing("saved_fallback");
-        throw error;
+        await askRefusingPcVersion(error, offer, open, signal);
+        throw accountKeyFailure(error, false);
       }
       countOpen("account_key");
       if (!signal.aborted) forgetOfflineFinding(serverId);
       return opened;
     },
-    events: (machineId, transport, events) => {
-      // that PC's rows as shown, its pane statuses on them: every roster of the feed goes through `ledger` onto them
-      let shown: Machine[] = [];
-      const ledger = new RosterLedger();
-      const socket = new HerdrSocket(defaultUrl(machineId, currentSurface()));
-      const stop = keepRosterFeed(socket, transport, {
-        ledger,
-        opened: () => events.live(true), lost: () => events.live(false), closed: () => events.live(false), polling: events.polling,
-        message: (payload, _kept, answer) => {
-          if (payload.type === "machines" && answer !== undefined) {
-            shown = answer.over(shown);
-            events.machines(shown);
-          } else if (payload.type === "machine-message") {
-            const status = payload.message;
-            if (status.type === "pane-status") shown = shown.map((machine) => machine.id === payload.machine_id ? machineWithPaneStatus(machine, status) : machine);
-            events.message(payload);
-          }
-        },
-        previous: (id) => shown.find((machine) => machine.id === id),
-        // a pushed roster this page could not read in full: that PC's own full read takes its place
-        unreadable: () => {
-          const ticket = ledger.begin();
-          void transport.fetch(rosterPath({ actions: true })).then(async (response) => {
-            const read = response.ok ? ((await response.json()) as { machines: Machine[] }).machines : null;
-            const answer = read === null ? null : ledger.answer(read, ticket);
-            if (read === null) ledger.end(ticket);
-            if (answer === null) return;
-            shown = answer.over(shown);
-            events.machines(shown);
-          }).catch(() => { ledger.end(ticket); });
-        },
-      }, { schedule: (run, ms) => { const timer = window.setInterval(run, ms); return () => window.clearInterval(timer); } });
-      return () => { stop(); socket.close(); };
-    },
-    hidden: () => document.visibilityState === "hidden",
-    onVisibility: (listener) => {
-      document.addEventListener("visibilitychange", listener);
-      return () => document.removeEventListener("visibilitychange", listener);
-    },
-    setTimeout: (run, ms) => { const timer = window.setTimeout(run, ms); return () => window.clearTimeout(timer); },
-    storage: (() => { try { return localStorage; } catch { return null; } })(),
-    foldKey: (machineId) => collapsedKey(machineId),
     ...(account === undefined && pageId === null ? {} : {
       account: {
         rows: () => accountRows,

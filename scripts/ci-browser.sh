@@ -9,6 +9,9 @@ if [ "${BROWSER_PARALLEL:-}" = "1" ]; then
 fi
 # the hosted shell just built, for the scripts that serve it (scripts/relay-shell-qa-harness.ts)
 export SHELL_DIR="$PWD/dist-shell"
+# Like ci-browser-parallel.ts, run the earlier UI's scripts there even with both clients built.
+# new-screens-regression.ts checks the override and then unsets it for the default.
+export OVIS_NEW_FIRST=0
 timings=""
 HERDR_DEMO_BUILD=""
 finish() {
@@ -97,6 +100,7 @@ run_script scripts/terminal-tap-click-demo-regression.ts
 run_script scripts/terminal-images-demo-regression.ts
 run_script scripts/terminal-ghostty-demo-regression.ts
 run_script scripts/terminal-webgl2-frame-demo-regression.ts
+run_script scripts/pane-motion-demo-regression.ts
 run_script scripts/tab-switch-keeps-scroll-demo-regression.ts
 run_script scripts/tab-pins-regression.ts
 run_script scripts/terminal-selection-cell-bg-regression.ts
@@ -121,7 +125,7 @@ run_script scripts/setup-dialog-part1-demo-regression.ts
 run_script scripts/setup-dialog-part2-demo-regression.ts
 run_script scripts/setup-dialog-part3-demo-regression.ts
 run_script scripts/setup-row-demo-regression.ts
-run_script scripts/docked-file-link-demo-regression.ts
+run_script scripts/file-link-other-pane-demo-regression.ts
 run_script scripts/theme-first-paint-part1-demo-regression.ts
 run_script scripts/theme-first-paint-part2-demo-regression.ts
 run_script scripts/theme-file-demo-regression.ts
@@ -135,13 +139,11 @@ run_script scripts/device-security-part2-demo-regression.ts
 run_script scripts/device-security-part3-demo-regression.ts
 run_script scripts/device-security-part4-demo-regression.ts
 run_script scripts/device-security-part5-demo-regression.ts
-run_script scripts/relay-orbit-map-demo-regression.ts
 run_script scripts/relay-usage-demo-regression.ts
 run_script scripts/account-device-list-regression.ts
 run_script scripts/cliproxy-settings-regression.ts
 run_script scripts/usage-account-management-regression.ts
 run_script scripts/terminal-keyboard-demo-regression.ts
-run_script scripts/portal-regression.ts
 run_script scripts/deep-link-part1-demo-regression.ts
 run_script scripts/deep-link-part2-demo-regression.ts
 run_script scripts/deep-link-part3-demo-regression.ts
@@ -153,7 +155,6 @@ run_script scripts/chat-virtual-part4-browser-qa.ts
 run_script scripts/chat-hold-visible-row-regression.ts
 run_script scripts/chat-fallback-browser-qa.ts
 run_script scripts/grok-chat-browser-qa.ts
-run_script scripts/copilot-chat-browser-qa.ts
 run_script scripts/omo-plan-browser-regression.ts
 run_script scripts/tap-targets-demo-regression.ts
 run_script scripts/agent-skill-menu-part1-demo-regression.ts
@@ -167,6 +168,8 @@ run_script scripts/file-viewer-part4-regression.ts
 run_script scripts/file-viewer-part5-regression.ts
 run_script scripts/web-panel-mobile-regression.ts
 run_script scripts/doc-panel-regression.ts
+run_script scripts/doc-panel-files-regression.ts
+run_script scripts/doc-panel-media-regression.ts
 run_script scripts/palette-local-page-demo-regression.ts
 run_script scripts/web-panel-kept-regression.ts
 run_script scripts/web-panel-split-regression.ts
@@ -180,6 +183,7 @@ run_script scripts/repo-diff-part3-browser-qa.ts
 run_script scripts/repo-diff-part4-browser-qa.ts
 run_script scripts/repo-diff-review-demo-regression.ts
 run_script scripts/diff-find-demo-regression.ts
+run_script scripts/file-editor-colours-demo-regression.ts
 run_script scripts/keyboard-viewport-regression.ts
 run_script scripts/file-viewer-mobile-regression.ts
 run_script scripts/droplet-demo-regression.ts
@@ -201,6 +205,7 @@ run_script scripts/sent-waiting-phone-demo-regression.ts
 run_script scripts/chat-request-details-demo-regression.ts
 run_script scripts/chat-mermaid-remount-demo-regression.ts
 run_script scripts/chat-mermaid-label-html-demo-regression.ts
+run_script scripts/chat-mermaid-contrast-regression.ts
 run_script scripts/chat-math-demo-regression.ts
 run_script scripts/composer-fit-part1-demo-regression.ts
 run_script scripts/composer-fit-part2-demo-regression.ts
@@ -260,13 +265,14 @@ run_script scripts/unconfirmed-pc-notice-regression.ts
 run_script scripts/notice-prompt-geometry-regression.ts
 run_script scripts/my-pcs-row-layout-regression.ts
 run_script scripts/browser-control-status-layout-regression.ts
-run_script scripts/relay-second-device-join-regression.ts
+run_script scripts/side-question-scroll-regression.ts
 run_script scripts/relay-new-pc-press-regression.ts
-run_script scripts/herdr-profiles-browser-qa.ts
 run_script scripts/relay-e2e-regression.ts
 run_script scripts/relay-shell-part1-browser-qa.ts
 run_script scripts/relay-shell-part2-browser-qa.ts
 run_script scripts/relay-shell-part3-browser-qa.ts
 run_script scripts/relay-client-skew-regression.ts
+run_script scripts/relay-two-relays-regression.ts
 run_script scripts/relay-offline-reasons-regression.ts
 run_script scripts/relay-media-browser-qa.ts
+run_script scripts/new-screens-regression.ts

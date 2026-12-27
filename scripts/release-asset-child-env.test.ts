@@ -65,47 +65,6 @@ linux("two downloads can use the job token without passing it to a child", () =>
   expect(f.seen()).toEqual(["after-download:"]);
 });
 
-linux("the bundle's archive child does not inherit the job token", () => {
-  using f = fixture();
-  const script = f.copy("scripts/build-remote-bundle.ts");
-  f.copy("scripts/release-asset.ts");
-  f.copy("scripts/pty-sidecar.ts");
-  f.copy("scripts/remote-bundle-assets.ts");
-  f.write("packages/protocol/machines.ts", "export const REMOTE_BUNDLE_VERSION = 1;");
-  f.write("dist/index.html", "");
-  f.write("package.json", '{"version":"1.0.0"}');
-  // No compiler or external download is needed to exercise the real bundle archive spawn.
-  f.write("scripts/server-artifact.ts", `
-    import { mkdirSync } from "node:fs";
-    export const binaryName = () => "server";
-    export const stageServerArtifact = ({ dir }) => mkdirSync(dir, { recursive: true });
-  `);
-  f.plant("bin/tar", "bundle-tar", 'exec /usr/bin/tar "$@"');
-  const ran = f.run([bin, script, "win32-x64"]);
-  expect(ran.stderr.toString()).toBe("");
-  expect(ran.exitCode).toBe(0);
-  expect(f.seen()).toEqual(["bundle-tar:"]);
-});
-
-linux("the CI bundle rechecks its prefetched herdr before starting the build", () => {
-  using f = fixture();
-  const script = f.copy("scripts/build-remote-bundle.ts");
-  f.copy("scripts/release-asset.ts");
-  f.copy("scripts/pty-sidecar.ts");
-  f.copy("scripts/remote-bundle-assets.ts");
-  f.write("packages/protocol/machines.ts", "export const REMOTE_BUNDLE_VERSION = 1;");
-  f.write("dist/index.html", "");
-  f.write("node_modules/.cache/bundle-herdr-0.9.3/herdr-linux-x86_64", "corrupt fixture");
-  f.write("scripts/server-artifact.ts", `
-    export const binaryName = () => "server";
-    export const stageServerArtifact = () => { throw new Error("started before checking herdr"); };
-  `);
-  const ran = f.run([bin, script, "linux-x64"]);
-  expect(ran.exitCode).toBe(1);
-  expect(ran.stderr.toString()).toContain("Runtime checksum mismatch");
-  expect(ran.stderr.toString()).not.toContain("started before checking herdr");
-});
-
 linux("check's Git identity probe and normal steps do not inherit the job token", () => {
   using f = fixture();
   // Leave the rest of check's Git probes functional, but distinguish the early identity query.

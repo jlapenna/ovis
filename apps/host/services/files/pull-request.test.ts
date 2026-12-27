@@ -1,11 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DeviceStore } from "../access/devices.ts";
+import { testGitEnv } from "../../../../scripts/test-git.ts";
+import { asAnotherAccounts } from "./git-refusal.fixture.ts";
 import { createServer } from "../../index.ts";
 import { MACHINE_PROXY_PATH } from "../machines/machine-routing.ts";
-import { PullRequestError, clearPullRequestCache, mergePullRequest, pullRequestLog, pullRequestView, setPullRequestCacheTtl } from "./pull-request.ts";
+import { PullRequestError, clearPullRequestCache, githubCliStatus, mergePullRequest, pullRequestLog, pullRequestView, setPullRequestCacheTtl, signedInAccounts } from "./pull-request.ts";
 import { PULL_REQUEST_LOG_LINES } from "../../../../packages/protocol/pull-request.ts";
 
 /** A process's command line, from /proc or, without it, from ps; "" when neither tells. */
@@ -59,9 +61,18 @@ function fakeGh(scenario: Record<string, Answer>): { gh: string[]; calls: () => 
   };
 }
 
+/** A repository with `remote` as its origin, or with none. */
+function repository(remote?: string): string {
+  const dir = mkdtempSync(join(scratch, "repo-"));
+  const git = (...args: string[]) => { if (Bun.spawnSync(["git", "-C", dir, ...args], { env: testGitEnv(), stdout: "ignore", stderr: "ignore" }).exitCode !== 0) throw new Error(`git ${args.join(" ")} failed`); };
+  git("init", "-q");
+  if (remote !== undefined) git("remote", "add", "origin", remote);
+  return dir;
+}
+
 const HEAD = "f91f1ecc94f500a3be476b918d6f1fd6c1d8b276";
 const prJson = (overrides: Record<string, unknown> = {}) => JSON.stringify({
-  number: 12, title: "Fix the thing", url: "https://github.com/acme/widgets/pull/12", state: "OPEN", isDraft: false,
+  number: 12, title: "Fix the thing", url: "https://github.com/acme/widgets/pull/12", state: "OPEN", isDraft: false, author: { login: "mina" },
   headRefName: "fix/thing", baseRefName: "main", headRefOid: HEAD, mergeStateStatus: "BLOCKED",
   statusCheckRollup: [
     { __typename: "CheckRun", name: "lint", workflowName: "CI", status: "COMPLETED", conclusion: "SUCCESS", detailsUrl: "https://github.com/acme/widgets/actions/runs/1/job/101" },
@@ -80,7 +91,7 @@ describe("reading a branch's pull request through gh", () => {
   it("lists failing checks first with their Actions job, the open threads, and the default merge method", async () => {
     const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
     const view = await pullRequestView(scratch, { gh: fake.gh });
-    expect(view).toMatchObject({ number: 12, state: "open", draft: false, head_ref: "fix/thing", base_ref: "main", head_oid: HEAD, merge_state: "blocked", mergeable: false, merge_method: "squash", threads_truncated: false });
+    expect(view).toMatchObject({ number: 12, author: "mina", state: "open", draft: false, head_ref: "fix/thing", base_ref: "main", head_oid: HEAD, merge_state: "blocked", mergeable: false, merge_method: "squash", threads_truncated: false });
     expect(view.checks.map((check) => [check.name, check.state, check.job_id])).toEqual([["test", "fail", "103"], ["ci/external", "fail", null], ["build", "pending", "102"], ["lint", "pass", "101"]]);
     expect(view.threads).toEqual([{ path: "apps/web/src/a.ts", line: 7, outdated: false, author: "rev", body: "Rename this.", comments: 2, url: "https://github.com/acme/widgets/pull/12#discussion_r1" }]);
     const graphql = fake.calls().find((args) => args[1] === "graphql")!;
@@ -143,11 +154,51 @@ describe("reading a branch's pull request through gh", () => {
       // a Gitea remote: gh's advice names gh auth login, yet gh is signed in (#4028)
       [fakeGh({ "pr view": { code: 1, stderr: "none of the git remotes configured for this repository point to a known GitHub host. To tell gh about a new GitHub host, please use `gh auth login`\n" } }).gh, "no_github_remote", 409],
     ];
+    const github = repository("https://github.com/acme/widgets.git");
     for (const [gh, code, status] of cases) {
-      const error = await pullRequestView(scratch, { gh }).catch((caught: unknown) => caught);
+      const error = await pullRequestView(github, { gh }).catch((caught: unknown) => caught);
       expect(error).toBeInstanceOf(PullRequestError);
       expect([(error as PullRequestError).code, (error as PullRequestError).status]).toEqual([code, status]);
     }
+  });
+});
+
+describe("a folder where installing gh or signing in would show nothing (#7535)", () => {
+  const signedOut = () => fakeGh({ "pr view": { code: 4, stderr: "To get started with GitHub CLI, please run:  gh auth login\n" } }).gh;
+  const missing = () => [join(scratch, "no-such-gh")];
+  const reason = async (cwd: string, gh: string[], options = {}) => {
+    const error = await pullRequestView(cwd, { gh, ...options }).catch((caught: unknown) => caught);
+    return error instanceof PullRequestError ? error.code : error;
+  };
+
+  for (const [name, gh, word] of [["is not installed", missing, "gh_missing"], ["is signed out", signedOut, "gh_signed_out"]] as const) {
+    it(`tells the folder's own reason when gh ${name}`, async () => {
+      const plain = mkdtempSync(join(scratch, "plain-"));
+      expect(await reason(plain, gh())).toBe("not_a_repository");
+      expect(await reason(repository(), gh())).toBe("no_github_remote");
+      expect(await reason(repository("https://gitee.com/acme/widgets.git"), gh())).toBe("no_github_remote");
+      // a drive's letter is no host
+      for (const local of ["/srv/git/widgets.git", "C:/git/widgets.git", "C:\\git\\widgets.git"]) expect([local, await reason(repository(local), gh())]).toEqual([local, "no_github_remote"]);
+      if (word === "gh_missing") expect(await reason(join(scratch, "gone"), gh())).toBe("invalid_cwd");
+    });
+
+    it(`still tells of gh for a repository that may be on GitHub when gh ${name}`, async () => {
+      for (const remote of ["https://github.com/acme/widgets.git", "git@github.com:acme/widgets.git", "ssh://git@ssh.github.com:443/acme/widgets.git", "git@github.corp.example:acme/widgets.git", "https://acme.ghe.com/acme/widgets", "git@work:acme/widgets.git", "git@g:acme/widgets.git", "g:acme/widgets.git", "ssh://g/acme/widgets.git"]) {
+        expect([remote, await reason(repository(remote), gh())]).toEqual([remote, word]);
+      }
+      const github = repository("https://github.com/acme/widgets.git");
+      mkdirSync(join(github, "deep/er"), { recursive: true });
+      expect(await reason(join(github, "deep/er"), gh())).toBe(word);
+      // a pull request named with its repository is read without the folder's
+      expect(await reason(repository("https://gitee.com/acme/widgets.git"), gh(), { prNumber: 12, prRepo: "acme/widgets" })).toBe(word);
+    });
+  }
+
+  it("says that git does not trust another account's repository, with gh and without", async () => {
+    const github = repository("https://github.com/acme/widgets.git");
+    const refusal = fakeGh({ "pr view": { code: 1, stderr: `failed to run git: fatal: detected dubious ownership in repository at '${github}'\n` } }).gh;
+    expect(await reason(github, refusal)).toBe("repository_not_trusted");
+    expect(await asAnotherAccounts(() => reason(github, missing()))).toBe("repository_not_trusted");
   });
 });
 
@@ -163,6 +214,12 @@ describe("a failing check's log", () => {
     expect(shown.at(-1)).toBe("line 199");
     expect(shown[0]).toBe(`line ${200 - PULL_REQUEST_LOG_LINES}`);
     expect(fake.calls()[0]).toEqual(["api", "repos/{owner}/{repo}/actions/jobs/103/logs"]);
+  });
+
+  it("drops a log line's DCS string and link target whole, and its bare control characters", async () => {
+    const fake = fakeGh({ log: { stdout: "\u001bP1$r0m\u001b\\a\u0007b \u001b]8;;https://example.com\u0007text\u001b]8;;\u0007\n" } });
+    const log = await pullRequestLog(scratch, "104", "github.com", { gh: fake.gh });
+    expect(log.text).toBe("ab text");
   });
 
   it("asks an Enterprise pull request's own host, never github.com", async () => {
@@ -210,6 +267,69 @@ describe("merging", () => {
   });
 });
 
+describe("the PC's GitHub sign-in, for Settings → GitHub", () => {
+  it("reads each signed-in account and which one gh uses, and never a token line", () => {
+    const report = [
+      "github.com",
+      "  ✓ Logged in to github.com account octo (keyring)",
+      "  - Active account: true",
+      "  - Git operations protocol: https",
+      "  - Token: gho_************************************",
+      "  ✓ Logged in to github.com account octo-work (keyring)",
+      "  - Active account: false",
+      "ghe.example.com",
+      "  ✓ Logged in to ghe.example.com account octo-ent (GH_ENTERPRISE_TOKEN)",
+      "  - Active account: true",
+    ].join("\n");
+    expect(signedInAccounts(report)).toEqual([
+      { host: "github.com", login: "octo", active: true },
+      { host: "github.com", login: "octo-work", active: false },
+      { host: "ghe.example.com", login: "octo-ent", active: true },
+    ]);
+    // gh before 2.40 says "as" and names no active account
+    expect(signedInAccounts("github.com\n  ✓ Logged in to github.com as octo (/home/u/.config/gh/hosts.yml)\n  ✓ Token: *******************")).toEqual([
+      { host: "github.com", login: "octo", active: false },
+    ]);
+    expect(signedInAccounts("You are not logged into any GitHub hosts. To log in, run: gh auth login")).toEqual([]);
+    // an entry gh failed with keeps its own "Active account" line: the healthy entry above it stays inactive
+    expect(signedInAccounts([
+      "github.com",
+      "  ✓ Logged in to github.com account octo (keyring)",
+      "  - Active account: true",
+      "  ✓ Logged in to github.com account octo-work (keyring)",
+      "  - Active account: false",
+      "ghe.example.com",
+      "  X Timeout trying to log in to ghe.example.com account octo-ent (keyring)",
+      "  - Active account: true",
+    ].join("\n"))).toEqual([
+      { host: "github.com", login: "octo", active: true },
+      { host: "github.com", login: "octo-work", active: false },
+    ]);
+    expect(signedInAccounts("  ✓ Logged in to bad_host! account octo (keyring)")).toEqual([]);
+  });
+
+  it("tells a PC without gh, one signed in to nothing, and one signed in", async () => {
+    expect(await githubCliStatus({ gh: [join(scratch, "no-such-gh")] })).toEqual({ gh: "missing" });
+    const out = fakeGh({ "auth status": { code: 1, stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login\n" } });
+    expect(await githubCliStatus({ gh: out.gh })).toEqual({ gh: "found", accounts: [] });
+    const signedIn = fakeGh({ "auth status": { stdout: "github.com\n  ✓ Logged in to github.com account octo (keyring)\n  - Active account: true\n" } });
+    expect(await githubCliStatus({ gh: signedIn.gh })).toEqual({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
+    expect(signedIn.calls()).toEqual([["auth", "status"]]);
+    // one account's expired token makes gh exit 1 with its sign-in advice: the healthy account still shows
+    const partly = fakeGh({ "auth status": { code: 1, stderr: [
+      "github.com",
+      "  ✓ Logged in to github.com account octo (keyring)",
+      "  - Active account: true",
+      "ghe.example.com",
+      "  X Failed to log in to ghe.example.com account octo-ent (keyring)",
+      "  - Active account: true",
+      "  - The token in keyring is invalid.",
+      "  - To re-authenticate, run: gh auth login -h ghe.example.com",
+    ].join("\n") } });
+    expect(await githubCliStatus({ gh: partly.gh })).toEqual({ gh: "found", accounts: [{ host: "github.com", login: "octo", active: true }] });
+  });
+});
+
 describe("the /api/workspace/pr routes", () => {
   let server: ReturnType<typeof createServer>;
   let base: string;
@@ -229,6 +349,27 @@ describe("the /api/workspace/pr routes", () => {
   it("reaches another PC's pull request through its route", () => {
     for (const path of ["workspace/pr", "workspace/pr/log", "workspace/pr/merge"]) expect([path, MACHINE_PROXY_PATH.test(path)]).toEqual([path, true]);
     expect(MACHINE_PROXY_PATH.test("workspace/pr/other")).toBe(false);
+    for (const path of ["workspace/github/status", "workspace/github/sign-in"]) expect([path, MACHINE_PROXY_PATH.test(path)]).toEqual([path, true]);
+    expect(MACHINE_PROXY_PATH.test("workspace/github/other")).toBe(false);
+  });
+
+  it("shows a PC's GitHub accounts and starts a sign-in only for a device that may drive it", async () => {
+    for (const [method, path] of [["GET", "workspace/github/status"], ["GET", "machines/pc1/workspace/github/status"], ["POST", "workspace/github/sign-in"], ["POST", "machines/pc1/workspace/github/sign-in"]] as const) {
+      const response = await fetch(`${base}/api/${path}`, { method, headers: { cookie: watchCookie, "content-type": "application/json", "x-herdr-machine": "1" }, ...(method === "POST" ? { body: "{}" } : {}) });
+      expect([path, response.status]).toEqual([path, 403]);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("read_only");
+    }
+  });
+
+  it("refuses a sign-in into a workspace it cannot name, and a sign-in asked with GET", async () => {
+    for (const workspace_id of ["", "  ", 7]) {
+      const response = await fetch(`${base}/api/workspace/github/sign-in`, { method: "POST", headers: { ...owner, "content-type": "application/json", "x-herdr-machine": "1" }, body: JSON.stringify({ workspace_id }) });
+      expect([workspace_id, response.status]).toEqual([workspace_id, 400]);
+      expect(((await response.json()) as { error: { code: string } }).error.code).toBe("invalid_workspace_id");
+    }
+    const asGet = await fetch(`${base}/api/workspace/github/sign-in`, { headers: owner });
+    expect(asGet.status).toBe(400);
+    expect(((await asGet.json()) as { error: { code: string } }).error.code).toBe("method_not_allowed");
   });
 
   it("is closed to a device that can only watch, on this PC and through a PC's route", async () => {
@@ -349,6 +490,20 @@ describe("pull request caching and in-flight coalescing", () => {
       const callsAfterMerge = fake.calls().length;
       await pullRequestView(repo, { gh: fake.gh });
       expect(fake.calls().length).toBe(callsAfterMerge + 2);
+    } finally {
+      clearPullRequestCache();
+      setPullRequestCacheTtl();
+    }
+  });
+
+  it("asks gh again for what it kept where somebody wants it anew, and keeps that", async () => {
+    const dir = mkdtempSync(join(scratch, "pr-anew-"));
+    const fake = fakeGh({ "pr view": { stdout: prJson() }, graphql: { stdout: graphqlJson() } });
+    clearPullRequestCache();
+    setPullRequestCacheTtl(20_000, 120_000);
+    try {
+      const calls = async (refresh: boolean): Promise<number> => { await pullRequestView(dir, { gh: fake.gh, refresh }); return fake.calls().length; };
+      expect([await calls(false), await calls(false), await calls(true), await calls(false)]).toEqual([2, 2, 4, 4]);
     } finally {
       clearPullRequestCache();
       setPullRequestCacheTtl();

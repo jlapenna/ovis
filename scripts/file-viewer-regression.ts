@@ -20,7 +20,9 @@ async function openSettingsByKeys(page: Page): Promise<void> {
 async function fileAction(scope: Locator | Page, name: string): Promise<Locator> {
   const link = scope.getByRole("link", { name, exact: true });
   if (await link.isVisible()) return link;
-  const item = scope.getByRole("menuitem", { name, exact: true });
+  // a pane's menu hangs from the page, not from the viewer
+  const page = "page" in scope ? scope.page() : scope;
+  const item = page.getByRole("menuitem", { name, exact: true });
   if (!(await item.isVisible())) await scope.getByRole("button", { name: "More", exact: true }).click();
   await item.waitFor();
   return item;
@@ -127,7 +129,7 @@ async function activateWithPaneDiagnostic(page: Page, link: Locator, linkText: s
  * controlled stayed on "Loading Ovis" because a module preload it was answering failed (net::ERR_ABORTED, cancelled by
  * a cause the trace does not show) and the module graph never ran. No check here is about the worker
  * (scripts/pwa-update-browser-qa.ts is), so these pages take the app's no-worker paths, as on a plain-http address
- * (apps/web/src/pwa.ts). Playwright's `serviceWorkers: "block"` is no substitute: its init script reads navigator.serviceWorker,
+ * (next/bridge/lib/pwa.ts). Playwright's `serviceWorkers: "block"` is no substitute: its init script reads navigator.serviceWorker,
  * which throws in the viewer's sandboxed frames, a page error.
  */
 async function withoutWorker(context: BrowserContext): Promise<BrowserContext> {
@@ -296,7 +298,7 @@ const units = { firstVisit: part.next(), secondVisit: part.next(), markdownTabs:
 /** What the parts in files of their own read of this file's setup: the workspaces, server and browser as they are when read (a part sets them). */
 const shared = { root, stateDir, standIn, thread, transcript, side, sideThread, sideTranscript, codexHome, withoutWorker,
   fidelitySources, openSettingsByKeys, reloadFollowingEnd, activateWithPaneDiagnostic, activateInTranscript,
-  openFiles, transcriptLink, pageStateOn, unmarked, targetSource, fileAction, markdownPath, markdownSource,
+  openFiles, pageStateOn, unmarked, targetSource, fileAction, markdownPath, markdownSource,
   longPreviewHeadings, reportUrl, reportArrivals, units,
   get workspace() { return workspace; },
   set workspace(value: typeof workspace) { workspace = value; },

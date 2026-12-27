@@ -3,9 +3,8 @@
  * Reset is null; the symbolic terminal theme is deliberately omitted.
  * Named fields were reviewed against the pinned Rust source and the research palette table.
  */
-export { HERDR_SOURCE } from "../apps/web/src/lib/themes.ts";
 import type { Mode } from "../apps/web/src/lib/themes.ts";
-import { LIGHT_ANSI_ROLES } from "../apps/web/src/lib/themeRoles.ts";
+import { LIGHT_ANSI_ROLES } from "../packages/terminal/themes/themeRoles.ts";
 
 export const TOKENS = [
   "accent", "panel_bg", "sidebar_bg", "active_row_bg", "selection_bg", "surface0",

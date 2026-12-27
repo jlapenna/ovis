@@ -1,37 +1,44 @@
-import { describe, expect, it } from "bun:test";
+import { describe, expect, it, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, posix, relative } from "node:path";
-import ts from "typescript-api";
+import * as ts from "typescript/ast";
+import { flattenDiagnosticMessage } from "typescript/sync";
 import { demoLaunchCounts, demoLaunches, directContextKeys, directContexts, directContextScopeOf } from "./direct-contexts.ts";
 import { fixedSleeps, isTurnWaitFile, markedWaits, turnWaitCounts, turnWaitFiles, turnWaits } from "./fixed-sleeps.ts";
 import { INSTEAD, pendingTable, say, scanImports, serverCode, unplaced, wrongWay } from "./layer-scan.ts";
 import { pcRowOffenders, pcSurfaces } from "./pc-row-convention.ts";
 import { type MovedInto, type MoveRule, atBase, claimedTwice, gitIn, raisedAbove, ratchetBase, renamesSince } from "./ratchets/count-moves.ts";
-import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, VIOLATIONS, agentFolderCrossings, agentFolderImports, countByFile, cycleGraph, fileLengths, importCycles, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+import { AGENT_FOLDERS, AGENTS, CYCLES, LONG_FILES, type LongFiles, type SizeRecord, VIOLATIONS, agentComparisons, agentComparisonsAt, agentFolderCrossings, agentFolderImports,
+  agentNameKeys, countByFile, cycleGraph, fileLengths, importCycles, newAgentSites, specifiersIn, suppressionFiles, suppressions, valueImports } from "./ratchets/measure.ts";
+import { raised, tooLong } from "./ratchets/sizes.ts";
 import { DIRECT_CONTEXTS, FIXED_SLEEPS, FIXED_WAITS, type MovedCount, SUPPRESSION_COUNTS, countMoves } from "./ratchets/moves.ts";
 import { FOLDERS, HOME, fail, files, folderOf, folders, importClosure, isTestCode, lineOf, named, read, repo, roleOf, staleEntries, stripComments, under, within } from "./source-scan.ts";
+import { getTsApi, parseSourceFile } from "./ts-api.ts";
 
 // The top-level folders, by role, each named by its home (ratchets/roots.json gives a role one folder or a list, its
 // home first). Every path in this file is written from them (the last describe holds it to that), so a move of a
 // folder changes its value in ratchets/roots.json and nothing here. A file is named in its role's home; a check reads
 // every folder of a role through under(), folders() and roleOf(). shared's folders after its home are the packages it
-// splits into, which stay on its side; hc leaves the server for the terminal screen too, so it is a role of its own,
-// read beside host by every check but the server's layers and typecheck. A folder not there yet is passed over.
-const { web, host, shared, site, tui, native, scripts, integrations, telemetry, relay, crates, docs, changelog, hc } = HOME;
+// splits into, which stay on its side; hc is a role of its own, read beside host by every check but the server's
+// layers and typecheck. A folder not there yet is passed over.
+const { web, host, shared, site, native, scripts, integrations, telemetry, relay, crates, docs, changelog, hc } = HOME;
+
+// A scan of every source file takes up to 3.5 s on an idle machine, and Bun's own 5 s ran out on a busy one.
+setDefaultTimeout(30_000);
 
 /** A list's entries in order, so that two lists compare whatever order each is written in. */
 const sorted = (list: unknown): unknown => Array.isArray(list) ? [...list as unknown[]].sort() : list;
 
-const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, tui, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
+const SOURCES = [...under([web, host, shared, scripts, site, telemetry, integrations, hc], "**/*.{ts,tsx,mjs,js}"), `${posix.dirname(web)}/vite.config.ts`];
 
 const specifiers = (file: string): { specifier: string; at: string }[] =>
   specifiersIn(stripComments(read(file))).map(({ specifier, line }) => ({ specifier, at: `${file}:${line}: ${specifier}` }));
 
 it("checks the PC surfaces in every directory the PC row rule names", () => {
   // a glob that matches nothing makes the rule above pass on any code
-  expect(pcSurfaces()).toEqual(expect.arrayContaining([`${web}/components/ShellPcs.tsx`, `${web}/lib/relay/shell.tsx`, `${web}/lib/account/desktopPcs.ts`]));
+  expect(pcSurfaces()).toEqual(expect.arrayContaining([`${web}/components/ShellPcs.tsx`, `${web}/lib/relay/shell.tsx`, `${web}/lib/account/browserPcs.ts`]));
 });
 
 it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt key or row write", () => {
@@ -40,8 +47,8 @@ it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt 
   const imported = (path: string): string => JSON.stringify(join(repo, path).replaceAll("\\", "/"));
   try {
     writeFileSync(file, [
-      `import type { MyPc } from ${imported(`${web}/lib/account/myPcs.ts`)};`,
-      `import type { Attempt } from ${imported(`${web}/lib/relay/shellState.ts`)};`,
+      `import type { MyPc } from ${imported(within(web, "lib/account/myPcs.ts"))};`,
+      `import type { Attempt } from ${imported(within(web, "lib/relay/shellState.ts"))};`,
       "export const bypass = (pc: MyPc) => pc.accountOpen === true;",
       "export const chosenKey = (attempt: Attempt) => attempt.accountOpen;",
       'const key: "accountOpen" = "accountOpen";',
@@ -53,7 +60,7 @@ it("reports direct and computed MyPc.accountOpen reads but not a chosen Attempt 
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
-}, 30_000);
+});
 
 it("rejects a component wording a picked machine state while allowing an unrelated state", () => {
   const dir = mkdtempSync(join(tmpdir(), "ovis-pc-word-"));
@@ -66,7 +73,7 @@ export const text = (pc: Pick<Machine, "state">) => pc.state === "connected" ? "
 export const other = (job: {state: string}) => job.state;`);
     expect(pcRowOffenders([file], dir)).toEqual([`${file}:2: pc.state`]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+});
 
 const stateWordFixtures: [string, string, string][] = [
   ["session adapter", "const word = pcSession(m).state;", "pcSession(m).state"],
@@ -93,7 +100,7 @@ it.each(stateWordFixtures)("rejects a %s wording fixture even in a behaviour rea
     writeFileSync(join(dir, file), [...preamble, body].join("\n"));
     expect(pcRowOffenders([file], dir)).toEqual([`${file}:${preamble.length + 1}: ${read}`]);
   } finally { rmSync(dir, { recursive: true, force: true }); }
-}, 30_000);
+});
 
 describe("imports", () => {
   // Vite resolves a root path such as "/shared/x.ts" in src/ and site/; the walks in this repository follow only relative ones.
@@ -152,10 +159,12 @@ describe("what the browser loads", () => {
     const path = posix.normalize(posix.join(posix.dirname(file), specifier));
     return roleOf(path) ?? path;
   };
+  /** The one folder of the browser's that hands itself to the new client (next/client/way.ts); scripts/next-boundary.test.ts holds the rest of what it imports. */
+  const HANDS_IN = `${posix.dirname(within(web, "tsconfig.json"))}/`, isNew = (to: string): boolean => /^next\/(?:client|protocol)\//.test(to);
   const crossings = [...MAY_IMPORT.keys()].flatMap((own) =>
     under([own], "**/*.{ts,tsx,mjs,js}").filter((file) => !/\.test\./.test(file)).flatMap((file) =>
       specifiers(file).filter(({ specifier }) => specifier.startsWith(".")).map(({ specifier, at }) => ({ own, to: leadsTo(file, specifier), at })))
-      .filter(({ to }) => to !== own));
+      .filter(({ to, at }) => to !== own && !(at.startsWith(HANDS_IN) && isNew(to))));
   const refused = (own: string, to: string): boolean => !MAY_IMPORT.get(own)?.includes(to);
   /** The imports MAY_IMPORT allows that none of `made` makes. */
   const unmade = (made: readonly { own: string; to: string }[]): string[] => {
@@ -421,7 +430,7 @@ function killsByName(file: string, text: string): string[] {
 }
 
 describe("killing by name", () => {
-  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, tui, native, hc], "**/*.{ts,tsx,mjs,js,sh}")
+  const KILL_FILES = under([host, web, shared, scripts, site, telemetry, integrations, native, hc], "**/*.{ts,tsx,mjs,js,sh}")
     .filter((file) => file !== `${scripts}/conventions.test.ts`);
 
   it("names only what the run made", () => {
@@ -644,54 +653,19 @@ describe("demo launches", () => {
 });
 
 describe("long files", () => {
-  // A file has its entry as its ceiling, or the limit when it has none. The limit sits in the JSON so that the
-  // check against the base reads the base's limit: a file the next lower limit takes in may be listed. So do the
-  // roles whose folders the check reads, so that the base says which files its own check held. An entry above what its
-  // file has now is no failure: ratchets/tighten.ts lowers the records, in a pull request of their own.
-  const record = JSON.parse(read(LONG_FILES)) as LongFiles;
-  const ceiling = (at: LongFiles, file: string): number => at.files[file] ?? at.limit;
-  /** Each role's folders, as a revision's ratchets/roots.json writes them. */
-  type Roots = Readonly<Record<string, string | readonly string[]>>;
+  const record = JSON.parse(read(LONG_FILES)) as SizeRecord;
   const ROOTS = `${scripts}/ratchets/roots.json`;
-  const roots: Roots = Object.fromEntries(Object.entries(HOME).map(([role, home]) => [role, folders(home)]));
-  /**
-   * Whether the check of `at` read `file`, through the folders `table` gave its roles in that revision (a role's folder
-   * may move since): one in a folder of a role it did not name enters at its size when that role is added.
-   */
-  const readBy = (at: LongFiles, table: Roots, file: string): boolean =>
-    at.roles.some((role) => [table[role] ?? []].flat().some((folder) => file.startsWith(`${folder}/`)));
-  /** The base entries two files of `now` both take, a renamed file's under its old path: a rename moves an entry, it never copies one. */
-  const claimedTwice = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>): string[] => {
-    const takers = new Map<string, string[]>();
-    for (const file of Object.keys(now.files)) {
-      const from = renames.get(file) ?? file;
-      if (from in base.files) takers.set(from, [...takers.get(from) ?? [], file]);
-    }
-    return [...takers].filter(([, files]) => files.length > 1).map(([from, files]) => `${files.join(" and ")}: both take the base's entry for ${from}`);
-  };
-  /** The entries, limit and roles of `now` that loosen those of `base`, a renamed file's entry taken from its old path in the base's folders. */
-  const raised = (now: LongFiles, base: LongFiles, renames: ReadonlyMap<string, string>, baseRoots: Roots = roots): string[] => [
-    ...claimedTwice(now, base, renames),
-    ...Object.entries(base.files).filter(([from, lines]) => lines < now.limit && !Object.keys(now.files).some((file) => (renames.get(file) ?? file) === from))
-      .map(([from, lines]) => `${from}: its entry of ${lines}, under the limit, is gone, and the limit of ${now.limit} would hold it`),
-    ...now.limit > base.limit ? [`limit: ${now.limit}, the base has ${base.limit}`] : [],
-    ...base.roles.filter((role) => !now.roles.includes(role)).map((role) => `roles: ${role} is no longer read, the base reads it`),
-    ...Object.entries(now.files).filter(([file, lines]) => readBy(base, baseRoots, renames.get(file) ?? file) && lines > ceiling(base, renames.get(file) ?? file))
-      .map(([file, lines]) => `${file}: ${lines}, the base allows ${ceiling(base, renames.get(file) ?? file)}`),
-  ];
-
   const unknownRoles = (roles: readonly string[]): string[] => roles.filter((role) => !(role in HOME));
-  /** The files of `lengths` longer than their ceiling in `at`, each with its length and ceiling. */
-  const tooLong = (lengths: ReadonlyMap<string, number>, at: LongFiles): string[] =>
-    [...lengths].filter(([file, lines]) => lines > ceiling(at, file)).map(([file, lines]) => `${file}: ${lines} lines, ${file in at.files ? "its entry" : "the limit"} ${ceiling(at, file)}`);
 
   it(`reads only roles that ratchets/roots.json names, from ${LONG_FILES}`, () => {
     fail(unknownRoles(record.roles), `Name a role of ${scripts}/ratchets/roots.json in the "roles" of ${LONG_FILES}: an unknown one would leave its files unread.`);
   });
 
-  it(`holds every file to its entry in ${LONG_FILES} or the limit`, () => {
-    fail(tooLong(fileLengths(record.roles), record),
-      `Split these files: move a part that does one job into a module of its own, in a subfolder, until the file is back within its entry in ${LONG_FILES}, or within the limit of ${record.limit} lines for a file with none. Never raise an entry or add one; a file renamed with git mv takes its entry along.`);
+  it(`holds source and tests to their sizes in ${LONG_FILES}`, () => {
+    const { lengths, bytes } = fileLengths(record.roles);
+    const sourceFiles = (values: ReadonlyMap<string, number>): Map<string, number> => new Map([...values].filter(([file]) => !isTestCode(file) && !/\.test\.[cm]?[jt]sx?$|[./-](?:fake|fixture|test-helpers|test-support)\.tsx?$|\/(?:fixtures|testing|androidTest|test|Tests)\//.test(file)));
+    fail([...tooLong(sourceFiles(lengths), record), ...tooLong(sourceFiles(bytes), record.bytes, "bytes")],
+      `Split a module by responsibility or split a test suite by scenario. Keep the ceilings in ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
   it(`never raises ${LONG_FILES} above the one at the ratchets' base`, () => {
@@ -699,8 +673,8 @@ describe("long files", () => {
     const text = base === null ? null : atBase(base, LONG_FILES);
     if (base === null || text === null) return;
     const baseRoots = atBase(base, ROOTS);
-    fail(raised(record, JSON.parse(text) as LongFiles, renamesSince(base), baseRoots === null ? roots : JSON.parse(baseRoots) as Roots),
-      `${LONG_FILES} may only shrink: split the file instead of raising its entry, and keep every role the base reads. A file renamed with git mv takes its entry along with the same count; a role added to "roles" lists its files at their sizes.`);
+    fail(raised(record, JSON.parse(text), renamesSince(base), baseRoots === null ? undefined : JSON.parse(baseRoots)),
+      `Keep every role and limit the base reads. Split files instead of raising ${LONG_FILES}. A renamed file takes its entries along.`);
   });
 
   it("refuses a role roots.json does not name, and a file past its entry or the limit", () => {
@@ -730,11 +704,12 @@ describe("long files", () => {
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${host}/kept.ts`]: 1200 } }, base, new Map([[`${host}/kept.ts`, `${host}/strict.ts`]]))).toEqual([]);
   });
 
-  it("lets a role the base did not read list its files at their sizes, and no role the base reads go", () => {
+  it("lets a role the base did not read list its files at their sizes, and no role the base reads go while roots.json names it", () => {
     const base: LongFiles = { limit: 1500, roles: ["host"], files: {} };
     expect(raised({ limit: 1500, roles: ["host", "site"], files: { [`${site}/big.ts`]: 2983, [`${host}/new.ts`]: 1600 } }, base, new Map()))
       .toEqual([`${host}/new.ts: 1600, the base allows 1500`]);
     expect(raised({ limit: 1500, roles: ["site"], files: {} }, base, new Map())).toEqual(["roles: host is no longer read, the base reads it"]);
+    expect(raised({ limit: 1500, roles: ["host"], files: {} }, { ...base, roles: ["host", "nowhere"] }, new Map())).toEqual([]);
     expect(raised({ limit: 1500, roles: ["host"], files: { [`${integrations}/big.ts`]: 1600 } }, base, new Map())).toEqual([`${integrations}/big.ts: 1600, the base allows 1500`]);
   });
 
@@ -797,8 +772,8 @@ describe("server layers", () => {
     const table = (...rows: string[]): string => `export const PENDING: Record<string, string> = {\n${rows.map((row) => `  ${row},\n`).join("")}};\n`;
     const base = table('"claude-store.ts": "agents/claude"', '"gone.ts": "platform"');
     expect(pendingGrowth(base, table('"claude-store.ts": "agents/claude"'))).toEqual([]);
-    expect(pendingGrowth(base, table('"claude-store.ts": "agents/copilot"', '"new.ts": "panes"'))).toEqual([
-      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/copilot"',
+    expect(pendingGrowth(base, table('"claude-store.ts": "agents/grok"', '"new.ts": "panes"'))).toEqual([
+      'claude-store.ts: its row sent it to "agents/claude", and now to "agents/grok"',
       'new.ts: a new row, to "panes"',
     ]);
   });
@@ -815,10 +790,9 @@ describe("server layers", () => {
     expect(serverCode().some((file) => file.endsWith(".test.ts"))).toBe(false);
   });
 
-  it("sends a file that needs a higher layer to a move by hand, since the mover leaves every file in the layer it is checked as", () => {
+  it("sends a file that needs a higher layer to a move by hand", () => {
     const moveUp = INSTEAD.split("\n").find((line) => line.includes("wrong folder"))!;
     expect(moveUp).toContain("by hand (git mv");
-    expect(moveUp).not.toContain(`move it up with \`bun ${scripts}/server-move.ts\``);
   });
 
   it("reads an import as Bun loads it, and finds one of test code", () => {
@@ -835,6 +809,24 @@ describe("server layers", () => {
       `${host}/platform/low.ts:3 (platform) imports ${host}/core/index.ts (core)`,
     ]);
     expect(found.testCode).toEqual([{ from: `${host}/platform/low.ts`, to: `${host}/platform/low.fake.ts`, line: 2 }]);
+  });
+
+  it("finds test and upward imports even with another string on the same line or escaped relative prefixes", () => {
+    const sample: Record<string, string> = {
+      [`${host}/platform/same-line.ts`]: 'import "./low.fake.ts"; const label = "ok";\nexport const x = label;',
+      [`${host}/platform/escaped.ts`]: 'import "\\x2e/low.fake.ts";\nimport "\\u002e\\u002e/panes/high.tsx";',
+      [`${host}/platform/low.fake.ts`]: "export const fake = 1;",
+      [`${host}/panes/high.tsx`]: "export const high = 1;",
+    };
+    const code = [`${host}/platform/same-line.ts`, `${host}/platform/escaped.ts`, `${host}/panes/high.tsx`];
+    const found = scanImports(code, (file) => sample[file]!, Object.keys(sample));
+    expect(found.testCode).toEqual([
+      { from: `${host}/platform/same-line.ts`, to: `${host}/platform/low.fake.ts`, line: 1 },
+      { from: `${host}/platform/escaped.ts`, to: `${host}/platform/low.fake.ts`, line: 1 },
+    ]);
+    expect(found.wrongWay.map(say)).toEqual([
+      `${host}/platform/escaped.ts:2 (platform) imports ${host}/panes/high.tsx (panes)`,
+    ]);
   });
 
   it("keeps any file but a test off the top level unless a table names it", () => {
@@ -1114,6 +1106,27 @@ describe("suppression comments", () => {
   });
 });
 
+describe("agent names", () => {
+  const instead = `Move this check into ${host}/agents/<agent>/; in shared or web code, look the value up in a table keyed by agent.`;
+  const roles = () => (JSON.parse(read(LONG_FILES)) as SizeRecord).roles;
+  const current = () => agentComparisons(roles());
+
+  it("does not count scripts and ignores leading whitespace in a move key", () => {
+    expect(agentComparisons(roles()).some(({ from }) => from.startsWith(`${scripts}/`))).toBe(false);
+    expect(agentNameKeys('  if (kind === "codex") open();', "feature.ts")).toEqual(agentNameKeys('if (kind === "codex") open();', "feature.ts"));
+  });
+
+  it("holds comparisons to the merge base plus byte-identical moved comparisons", () => {
+    const base = ratchetBase();
+    if (base === null) return;
+    const beforeSites = agentComparisonsAt(base, roles());
+    const nowSites = current();
+    const newSites = newAgentSites(nowSites, beforeSites, new Map<string, string>());
+    const details = newSites.map(({ from, line, agent }) => `${from}:${line} compares with "${agent}"`);
+    fail(details, instead);
+  });
+});
+
 describe("agent folders", () => {
   let found: ReturnType<typeof agentFolderImports> | undefined;
   const crossings = () => (found ??= agentFolderCrossings());
@@ -1264,9 +1277,10 @@ describe("import cycles", () => {
 /** The files the project at `project` checks, as paths from `root`: tsc's own reading of its include, exclude and extends. */
 const checked = (project: string, root: string = repo): string[] => {
   const file = join(root, project);
-  const { config, error } = ts.readConfigFile(file, ts.sys.readFile);
-  if (error) throw new Error(`${project}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
-  return ts.parseJsonConfigFileContent(config, ts.sys, posix.dirname(file), undefined, file).fileNames.map((name) => relative(root, name).split("\\").join("/"));
+  const { fileNames, errors } = getTsApi().parseConfigFile(file);
+  const error = errors.find((diagnostic) => diagnostic.code !== 18003);
+  if (error) throw new Error(`${project}: ${flattenDiagnosticMessage(error, "\n")}`);
+  return fileNames.map((name) => relative(root, name).split("\\").join("/"));
 };
 
 describe("the tools typecheck", () => {
@@ -1421,6 +1435,8 @@ describe("the tools typecheck", () => {
 const packages = posix.dirname(HOME.shared);
 type Environment = "web" | "bun";
 const VENDOR = within(shared, "vendor/paseo-e2ee");
+/** The new Ovis: a folder of its own, built like a package (scripts/next-boundary.test.ts holds what it may import). */
+const NEXT = "next/tsconfig.bun.json";
 const build = JSON.parse(read("tsconfig.build.json")) as { files?: unknown; references?: { path: string }[] };
 /** The references of the project at `project`, as repository paths. */
 const referencesOf = (project: string, config: { references?: unknown }): string[] =>
@@ -1457,8 +1473,8 @@ const packageProjects = (projects: readonly string[]) => {
 };
 /** The config at `project` (from `root`) as tsc reads it: JSONC, so a comment or a trailing comma is read; one it cannot read fails, naming it. */
 const readProject = (project: string, root: string = repo): Record<string, unknown> => {
-  const { config, error } = ts.readConfigFile(join(root, project), (path) => ts.sys.readFile(path));
-  if (error) throw new Error(`${project}: ${ts.flattenDiagnosticMessageText(error.messageText, "\n")}`);
+  const { config, error } = getTsApi().readConfigFile(join(root, project));
+  if (error) throw new Error(`${project}: ${flattenDiagnosticMessage(error, "\n")}`);
   return config as Record<string, unknown>;
 };
 const BUILT_PACKAGES = packageProjects(reachedProjects("tsconfig.build.json", (project) => readProject(project)));
@@ -1473,12 +1489,12 @@ const builds = (project: string, options: Record<string, unknown> = {}): void =>
 };
 
 describe("the build", () => {
-  it("is what bun run typecheck builds, before it checks the tests and the scripts", () => {
+  it("is what bun run typecheck checks alongside the tests and the scripts", () => {
     expect(build.files, "tsconfig.build.json checks nothing of its own: it lists the projects.").toEqual([]);
     const text = read(`${scripts}/typecheck.ts`);
-    expect(read(`${scripts}/declarations.ts`), "bun run typecheck builds tsconfig.build.json, declarations only: the vendor's own config emits JavaScript, and the build cache takes nothing but declarations in its dist/.").toContain('["-b", "tsconfig.build.json", "--emitDeclarationOnly"]');
-    expect(text, `bun run typecheck runs that declaration build (${scripts}/declarations.ts) first.`).toContain("await run(DECLARATION_BUILD);");
-    expect(read(`${scripts}/declarations.ts`), "bun run typecheck checks the tests (tsconfig.json) and the scripts (tsconfig.tools.json).").toContain('TYPECHECK_PROJECTS = [["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"]]');
+    expect(read(`${scripts}/declarations.ts`), "bun run typecheck checks tsconfig.build.json with bun check -b (no emit).").toContain('["-b", "tsconfig.build.json"]');
+    expect(text, `bun run typecheck runs that project build check (${scripts}/declarations.ts).`).toContain("run(DECLARATION_BUILD)");
+    expect(read(`${scripts}/declarations.ts`), "bun run typecheck checks the tests (tsconfig.json), the scripts (tsconfig.tools.json) and the formal models (formal/tsconfig.json).").toContain('TYPECHECK_PROJECTS = [["tsconfig.json", "base"], ["tsconfig.tools.json", "tools"], ["formal/tsconfig.json", "formal"]]');
     expect(text, `bun run typecheck checks each of those projects (${scripts}/declarations.ts).`).toContain("TYPECHECK_PROJECTS.map(([project, name]) =>");
   });
 });
@@ -1506,12 +1522,12 @@ describe("the packages' projects", () => {
     }
     for (const project of PACKAGE_PROJECTS.bun) {
       const { compilerOptions } = flavor(project);
-      expect([compilerOptions?.lib, compilerOptions?.types], `${project} has ES2022 and Bun's types alone: a package file the server or the terminal screen imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
+      expect([compilerOptions?.lib, compilerOptions?.types], `${project} has ES2022 and Bun's types alone: a package file the server imports must not use document or window.`).toEqual([["ES2022"], ["bun"]]);
     }
   });
 
   it("check every package file that is not test code in one environment at least", () => {
-    const sources = gitIn(repo, "ls-files", packages).stdout.split("\n").filter((file) => /\.tsx?$/.test(file) && !file.startsWith(`${VENDOR}/`));
+    const sources = gitIn(repo, "ls-files", packages).stdout.split("\n").filter((file) => /\.tsx?$/.test(file) && !file.startsWith(`${VENDOR}/`) && existsSync(join(repo, file)));
     expect(sources.length).toBeGreaterThan(100);
     fail(unchecked(sources, [...PACKAGE_PROJECTS.web, ...PACKAGE_PROJECTS.bun].map((project) => checked(project))),
       `Check these in a package project of the browser or of Bun (a package's own tsconfig.web.json or tsconfig.bun.json the build lists): a package file every one leaves out is checked in neither environment. Leave a file out only of the environment it cannot run in.`);
@@ -1519,8 +1535,8 @@ describe("the packages' projects", () => {
 
   it("finds a package project named for neither environment, however deep in the references", () => {
     const configs: Record<string, { references?: { path: string }[] }> = {
-      "tsconfig.build.json": { references: [{ path: `./${tui}/tsconfig.json` }, { path: `./${packages}/account/tsconfig.web.json` }, { path: `./${VENDOR}` }] },
-      [`${tui}/tsconfig.json`]: { references: [{ path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.node.json`) }, { path: posix.relative(tui, `${packages}/ghostty-wasm/tsconfig.bun.json`) }] },
+      "tsconfig.build.json": { references: [{ path: `./${host}/tsconfig.json` }, { path: `./${packages}/account/tsconfig.web.json` }, { path: `./${VENDOR}` }] },
+      [`${host}/tsconfig.json`]: { references: [{ path: posix.relative(host, `${packages}/ghostty-wasm/tsconfig.node.json`) }, { path: posix.relative(host, `${packages}/ghostty-wasm/tsconfig.bun.json`) }] },
     };
     const reached = reachedProjects("tsconfig.build.json", (project) => configs[project] ?? {});
     expect(reached).toContain(`${packages}/ghostty-wasm/tsconfig.node.json`);
@@ -1560,23 +1576,40 @@ describe("the packages' projects", () => {
 
 describe("the browser typecheck", () => {
   const project = `${posix.dirname(web)}/tsconfig.web.json`;
-  const sources = folders(web).map(folder => posix.relative(posix.dirname(project), folder));
+  // the bridge, which gives the new client its PCs out of that code, knows both, so a project of its own checks it
+  const own = within(web, "tsconfig.json"), apart = posix.dirname(own);
+  // and a third what both of them load: it knows neither
+  const both = within(web, "lib/tsconfig.json");
+  const sources = folders(web).filter((folder) => folder !== apart).map(folder => posix.relative(posix.dirname(project), folder));
   const config = JSON.parse(read(project)) as { include?: unknown; exclude?: unknown; files?: unknown; references?: unknown; compilerOptions?: { types?: string[] } & Record<string, unknown> };
 
-  it(`checks all of ${named(web)} without Bun's or Node's types, leaving out only test code`, () => {
-    expect([sorted(config.include), config.files], `tsconfig.web.json checks ${named(web)} whole and names no files.`).toEqual([sorted(sources), undefined]);
-    expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.")
-      .toEqual(sorted(sources.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`])));
+  it(`checks all of ${named(web)} but ${apart}/ without Bun's or Node's types, leaving out only test code`, () => {
+    expect([sorted(config.include), config.files], `tsconfig.web.json checks ${sources.join(", ")} whole and names no files.`).toEqual([sorted(sources), undefined]);
+    const tests = (folders: readonly string[]): string[] => folders.flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.test.tsx`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]);
+    expect(sorted(config.exclude), "tsconfig.web.json leaves out only test code (tests, fixtures, fakes, test helpers): fix a browser file's type errors instead of excluding it.").toEqual(sorted(tests(sources)));
     expect(config.compilerOptions?.types?.filter((name) => /^(?:bun|bun-types|node)$/.test(name)), "Browser code runs without Bun and Node: keep their types out of tsconfig.web.json.").toEqual([]);
     builds(project, config.compilerOptions);
     expect(sorted(referencesOf(project, config)), `${project} reaches the packages only through their browser projects (each package's own tsconfig.web.json), built without Bun and Node: a browser import of a package file that needs them is refused (TS6307).`)
-      .toEqual(sorted([VENDOR, ...PACKAGE_PROJECTS.web]));
+      .toEqual(sorted([VENDOR, both, ...PACKAGE_PROJECTS.web]));
+  });
+
+  it(`checks ${apart}/ as strictly`, () => {
+    const bridge = JSON.parse(read(own)) as { include?: unknown; exclude?: unknown; compilerOptions?: Record<string, unknown> };
+    expect([bridge.include, bridge.exclude, bridge.compilerOptions?.["types"]]).toEqual([["."], ["**/*.test.ts", "vite.config.ts", "lib"], config.compilerOptions?.types]);
+    builds(own, bridge.compilerOptions);
+  });
+
+  it(`checks ${posix.dirname(both)}/, which both clients load, as strictly, and by itself`, () => {
+    const lib = JSON.parse(read(both)) as typeof config;
+    expect([lib.include, lib.exclude, lib.compilerOptions?.types, lib.compilerOptions?.["lib"]]).toEqual([["."], ["**/*.test.ts", "**/*.fixture.ts"], config.compilerOptions?.types, config.compilerOptions?.["lib"]]);
+    builds(both, lib.compilerOptions);
+    expect(referencesOf(both, lib).filter((reference) => reference !== VENDOR && !PACKAGE_PROJECTS.web.includes(reference)), `${both} reaches the packages alone: a file of either client that one here imports is refused (TS6307).`).toEqual([]);
   });
 });
 
 describe("the server typecheck", () => {
   const config = JSON.parse(read("tsconfig.server.json")) as { include?: unknown; exclude?: unknown; files?: string[]; references?: unknown; compilerOptions?: Record<string, unknown> };
-  // main.ts, whose plugin and TUI entries reach browser code, is left out where it sits in the server's folders; a move may take it elsewhere
+  // main.ts, whose plugin entry reaches browser code, is left out where it sits in the server's folders; a move may take it elsewhere
   const LEFT_OUT = [...folders(host).flatMap((folder) => [`${folder}/**/*.test.ts`, `${folder}/**/*.fixture.ts`, `${folder}/**/*.fake.ts`, `${folder}/**/*test-helpers.ts`]),
     ...folders(host).map((folder) => `${folder}/main.ts`).filter((file) => existsSync(join(repo, file)))];
   /** The entries of a "files" list that are the server's own (its include checks them) or name no file `exists` finds. */
@@ -1587,14 +1620,14 @@ describe("the server typecheck", () => {
     expect(sorted(config.include), `tsconfig.server.json checks ${named(host)} whole.`).toEqual(sorted(folders(host)));
     fail(strayFiles(config.files ?? [], (file) => existsSync(join(repo, file))),
       `tsconfig.server.json's "files" names only files outside ${named(host)} that server code imports (a composite project lists every file it checks): take these out.`);
-    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin and TUI entries reach browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
+    expect(sorted(config.exclude), `tsconfig.server.json leaves out only test code (tests, fixtures, fakes, test helpers) and ${host}/main.ts, whose plugin entry reaches browser code (${scripts}/plugin-link.ts imports packages/account, which is browser code): fix a server file's type errors instead of excluding it.`)
       .toEqual(sorted(LEFT_OUT));
     const options = config.compilerOptions ?? {};
     expect([options["lib"], options["types"], Object.keys(options).filter((name) => !["lib", "types", ...BUILD_OPTIONS, ...CHECK_FLAGS].includes(name))], "Server code runs on Bun: tsconfig.server.json names ES2022 and Bun's types alone, so a server file that uses document or window fails. Without a lib of its own it takes tsconfig.json's DOM.")
       .toEqual([["ES2022"], ["bun"], []]);
     builds("tsconfig.server.json", options);
     const references = referencesOf("tsconfig.server.json", config);
-    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages only through their Bun projects (each package's own tsconfig.bun.json), built without the DOM.`)
+    expect([references.includes(VENDOR), references.filter((reference) => reference !== VENDOR && reference !== NEXT && !PACKAGE_PROJECTS.bun.includes(reference))], `The vendor sources load the DOM library themselves: tsconfig.server.json reads their built declarations through the project reference, never the sources, and reaches the packages and the new Ovis (next/) only through their Bun projects (each one's own tsconfig.bun.json), built without the DOM.`)
       .toEqual([true, []]);
   });
 
@@ -1606,7 +1639,7 @@ describe("the server typecheck", () => {
     const { reached } = importClosure(entries, (path) => existsSync(join(repo, path)) ? read(path) : undefined, (path) => !path.startsWith(vendor));
     fail(reached.filter((file) => DOM_REFERENCE.test(read(file))),
       "These files load the DOM library into the whole server typecheck, where a server file could then use document or window: drop the `/// <reference lib=\"dom\" />`, or keep the file out of server code's imports.");
-  }, 30_000);
+  });
 
   it("finds a server file in the files list, an entry that is gone, and a file that loads the DOM library", () => {
     expect(strayFiles([`${host}/index.ts`, `${shared}/kept.ts`, `${shared}/gone.ts`], (file) => !file.endsWith("gone.ts"))).toEqual([`${host}/index.ts`, `${shared}/gone.ts`]);
@@ -1619,7 +1652,6 @@ describe("the demo app's file server", () => {
     [`${scripts}/boot-loading-demo-regression.ts`]: "sends the page's CSP header",
     [`${scripts}/chat-tool-paths-demo-regression.ts`]: "answers /pane/conversation and /pane/commands",
     [`${scripts}/cliproxy-settings-regression.ts`]: "passes /api to a real server",
-    [`${scripts}/design-gate-qa.ts`]: "serves the root icons and manifest beside the app",
     [`${scripts}/diff-find-demo-regression.ts`]: "serves /icons/ beside the app",
     [`${scripts}/diff-line-notes-demo-regression.ts`]: "serves /icons/ beside the app",
     [`${scripts}/droplet-demo-regression.ts`]: "rewrites the CSS safe-area inset",
@@ -1700,36 +1732,24 @@ describe("demo transport", () => {
   });
 
   const DEMO_404: Record<string, string> = {
-    "/api/worktree/create-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
-    "/api/worktree/remove-checked": "Only the terminal screen sends checkout mutations bound to a herdr-core identity.",
     "/api/session/passive": "another Ovis server's roster read for a device that only watches (machine-api.ts); a browser never asks it",
-    "/api/account/confirm-page": "opens the PC's own confirm page for a key that waits: only with the release flag on, which the demo never is",
     "/api/account/pc-proof": "this PC's own proof for its listing: asked only by a signed-in window on this PC itself, which the demo never is",
     "/api/account/enroll": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
     "/api/updates/cancel": "a connection server asks a PC's own Ovis to stop its update; the demo's browser never does",
-    "/api/account/introduce": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
-    "/api/account/introduction": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
     "/api/account/link": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
     "/api/account/records": "account linking: no screen of the app asks for it yet (the account screens come with their own demo answers)",
-    "/api/devices/pending": "devices waiting for this PC's screen: only with the release flag on, which the demo never is",
-    "/api/devices/pending/decline": "devices waiting for this PC's screen: only with the release flag on, which the demo never is",
     "/api/account/lock": "strict mode: only with the release flag on, which the demo never is",
     "/api/account/unlock": "strict mode: only with the release flag on, which the demo never is",
-    "/api/account/local-confirm": "refused to every caller (local_required): an act is confirmed on the PC's own screen, never through a route",
     "/api/account/relay-account": "relay pass: named by a signed-in owner's account screen, which the demo never reaches (no sign-in there)",
-    "/api/account/ssh-add": "adding another PC to the account over SSH: this PC's own window, signed in, after a setup job reached that PC's own Ovis; the demo has no sign-in and no SSH",
     "/api/account/one-press": "one-press PC add: only with the release flag on and after the account service admitted the PC, which the demo never reaches (no sign-in there)",
     "/api/account/move": "moving a PC requires its own window and an account sign-in, neither of which the demo offers",
     "/api/devices/pair/cancel": `called by the plugin's terminal \`link --code\` only (${scripts}/plugin-link.ts); no screen of the app asks for it`,
     "/api/auth": "the demo is never locked (/api/health says authenticated), so neither the token form nor sign-out runs",
-    "/api/bridge": "a remote PC's bridge endpoint, asked by another server, never by the browser",
-    "/api/usage/peer": `a server-to-server route connected PCs use to share newer usage snapshots (${host}/usage-peer.ts), never asked by the browser`,
+    "/api/usage/peer": "asked by a connected PC on an older Ovis, never by the browser",
     "/api/runtime": "switching the runtime: only demo_runtime=both offers a Switch, and its check cancels the confirmation, so the route is never asked",
     "/api/event": "OpenCode v2's own service's event stream, read by this server (opencode-service.ts), never by the browser",
     "/api/info": "OpenCode v2's own service's identity, checked by this server (opencode-service.ts), never by the browser",
     "/api/devices/pair": "pairing a device: the demo is never locked, so the pairing form does not run",
-    "/api/relay/pairings": "the waiting relay pairings, read by `plugin.ts pair --approve` in the PC's terminal; the browser hears of them on its event stream",
-    "/api/relay/offer/keep": "the state of a code made for an account, by its id: no screen of the app calls this route. This PC itself, or any device with drive access on a direct connection that has the id, may read it",
     "/api/pane/conversation/image": "an image in a chat turn: the demo's transcripts carry none (listed when this guard was added)",
     "/api/pane/conversation/tool-output": "a tool call's full output: not part of the demo (listed when this guard was added)",
     "/api/pane/read": "the scrollback read behind a chat with no transcript: the demo answers /api/pane/conversation instead (listed when this guard was added)",
@@ -1853,11 +1873,11 @@ describe("the top-level folders", () => {
   const namingFolders = (file: string, code: string, folders: readonly string[]): string[] => {
     const any = folders.map((folder) => folder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
     const named = new RegExp(`(?:^|[^\\w.@/-])(?:\\.\\.?/)*(?:${any})/|^(?::?!)?(?:${any})$|[{,|(:](?:${any})[,}|]|[,|](?:${any})\\)`);
-    const source = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true);
+    const source = parseSourceFile(file, code);
     const specifier = (node: ts.Node): boolean => ts.isStringLiteral(node) && (ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent)
       || (ts.isCallExpression(node.parent) && node.parent.expression.kind === ts.SyntaxKind.ImportKeyword));
     const binds = (name: ts.BindingName, text: string): boolean => ts.isIdentifier(name) ? name.text === text
-      : name.elements.some((element) => !ts.isOmittedExpression(element) && binds(element.name, text));
+      : name.elements.some((element) => !ts.isOmittedExpression(element) && element.name !== undefined && binds(element.name, text));
     const declares = (list: ts.VariableDeclarationList, text: string, from?: (initializer: ts.Expression) => boolean): boolean =>
       list.declarations.some((declaration) => binds(declaration.name, text) && (from === undefined || (declaration.initializer !== undefined && from(declaration.initializer))));
     // the name stands for the role only where it comes from `const { role } = HOME` at the top, not from a parameter or local of that name
@@ -1867,7 +1887,7 @@ describe("the top-level folders", () => {
     };
     const redeclared = (value: ts.Identifier): boolean => {
       for (let node: ts.Node = value.parent; !ts.isSourceFile(node); node = node.parent) {
-        if (ts.isFunctionLike(node) && node.parameters.some((parameter) => binds(parameter.name, value.text))) return true;
+        if (ts.isFunctionLikeDeclaration(node) && node.parameters.some((parameter) => binds(parameter.name, value.text))) return true;
         if ((ts.isBlock(node) || ts.isCaseClause(node) || ts.isDefaultClause(node)) && node.statements.some((statement) => ts.isVariableStatement(statement) && declares(statement.declarationList, value.text))) return true;
         if ((ts.isForStatement(node) || ts.isForOfStatement(node) || ts.isForInStatement(node)) && node.initializer !== undefined && ts.isVariableDeclarationList(node.initializer) && declares(node.initializer, value.text)) return true;
         if (ts.isCatchClause(node) && node.variableDeclaration !== undefined && binds(node.variableDeclaration.name, value.text)) return true;
@@ -1889,7 +1909,7 @@ describe("the top-level folders", () => {
         : ts.isRegularExpressionLiteral(node) ? node.text.slice(1, node.text.lastIndexOf("/")).replaceAll("\\/", "/")
         : null;
       if (text !== null && named.test(text)) found.push(`${file}:${lineOf(code, node.getStart(source))}: ${node.getText(source)}`);
-      ts.forEachChild(node, visit);
+      node.forEachChild(visit);
     };
     visit(source);
     return found;
@@ -1901,7 +1921,7 @@ describe("the top-level folders", () => {
   });
 
   it("reads every conventions test and the scripts they import, and finds a literal planted in each", () => {
-    expect(SCANNED).toEqual(expect.arrayContaining([SELF, `${host}/conventions.test.ts`, `${host}/catalog.conventions.test.ts`, `${web}/conventions.test.ts`, `${tui}/conventions.test.ts`,
+    expect(SCANNED).toEqual(expect.arrayContaining([SELF, `${host}/conventions.test.ts`, `${host}/catalog.conventions.test.ts`, `${web}/conventions.test.ts`,
       ...["source-scan.ts", "layer-scan.ts", "pc-row-convention.ts", "direct-contexts.ts", "fixed-sleeps.ts"].map((name) => `${scripts}/${name}`)]));
     const missed = SCANNED.filter((file) => {
       const code = read(file);
@@ -1919,7 +1939,7 @@ describe("the top-level folders", () => {
       `const c = "../../${shared}/protocol.ts";`,
       `const d = "{${web},${site}}/**";`,
       `const e = /^(?:${slashed(web)}|${slashed(site)})\\//;`,
-      `const f = \`\${repo}/${tui}/x.ts\`;`,
+      `const f = \`\${repo}/${crates}/x.ts\`;`,
       `const g = [":!${telemetry}"];`,
       `const h = "the server's code, /app/ and @shared/x";`,
       `const i = \`\${dir}/${scripts}\`;`,

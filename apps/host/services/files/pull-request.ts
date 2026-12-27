@@ -3,15 +3,20 @@
  * signed in: nothing new to sign in to, and no token passes through this server. gh runs in the
  * workspace's folder, so it finds the branch's pull request and the repository itself.
  */
+import { remember } from "../../platform/remember.ts";
+import { homedir } from "node:os";
 import { PULL_REQUEST_LOG_CHARS, PULL_REQUEST_LOG_LINES, PULL_REQUEST_MAX_COMMENT_CHARS, PULL_REQUEST_MAX_THREADS,
-  type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
-import { fastGitInfo, lruPut } from "./git-fast.ts";
+  type GitHubCliAccount, type GitHubCliStatus, type PullRequestCheck, type PullRequestCheckLog, type PullRequestCheckState, type PullRequestMergeMethod, type PullRequestThread, type PullRequestView } from "../../../../packages/protocol/pull-request.ts";
+import { fastGitInfo } from "./git-fast.ts";
+import { mayBeGitHub, NOT_TRUSTED, remotesOf, saysNotTrusted } from "./git-refusal.ts";
 
 export interface PullRequestOptions {
   gh?: readonly string[];
   deadlineMs?: number;
   prNumber?: number | undefined;
   prRepo?: string | undefined;
+  /** Somebody asked for it anew: what was kept is no answer. */
+  refresh?: boolean;
 }
 
 const PR_REPO_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_.-]{0,99}$/;
@@ -53,7 +58,7 @@ const JOB_ID = /^[0-9]{1,20}$/;
 const HOST = /^[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?$/;
 const MERGEABLE_STATES = new Set(["clean", "unstable", "has_hooks"]);
 const MERGE_QUEUE_QUERY = "query($owner:String!,$name:String!,$base:String!){repository(owner:$owner,name:$name){mergeQueue(branch:$base){id}}}";
-const PR_FIELDS = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup";
+const PR_FIELDS = "number,title,url,state,isDraft,headRefName,baseRefName,headRefOid,mergeStateStatus,statusCheckRollup,author";
 /** resolved threads are only skipped here: GitHub filters none, so pages are read until enough open ones are found */
 const THREAD_PAGES = 10;
 const THREADS_QUERY = `query($owner:String!,$name:String!,$number:Int!,$base:String!,$after:String){repository(owner:$owner,name:$name){viewerDefaultMergeMethod mergeQueue(branch:$base){id} pullRequest(number:$number){reviewThreads(first:100,after:$after){pageInfo{hasNextPage endCursor} nodes{isResolved isOutdated path line comments(first:1){totalCount nodes{author{login} body url}}}}}}}`;
@@ -82,7 +87,8 @@ async function readCapped(stream: ReadableStream<Uint8Array>, maxBytes: number, 
   return { text: Buffer.concat(chunks).toString("utf8"), overflow };
 }
 
-async function runGh(cwd: string, args: string[], options: PullRequestOptions, keepTail = false): Promise<GhRun & { overflow: boolean }> {
+/** `signInAdvice: "report"` hands back a run whose words advise gh auth login instead of throwing gh_signed_out */
+async function runGh(cwd: string, args: string[], options: PullRequestOptions, keepTail = false, signInAdvice: "throw" | "report" = "throw"): Promise<GhRun & { overflow: boolean }> {
   const found = options.gh ?? (() => { const path = Bun.which("gh"); return path === null ? null : [path]; })();
   if (found === null) throw new PullRequestError("gh_missing", "GitHub CLI (gh) is not installed on this PC", 409);
   let proc: ReturnType<typeof Bun.spawn<"ignore", "pipe", "pipe">>;
@@ -101,30 +107,88 @@ async function runGh(cwd: string, args: string[], options: PullRequestOptions, k
     if (out.overflow && !keepTail) throw new PullRequestError("gh_failed", "gh answered more than this view reads", 502);
     // gh exits 4 when it needs a sign-in; older releases only say so. Its advice for a remote on no
     // GitHub host (a Gitea one) names gh auth login too, though gh is signed in: failure() says that one
-    if (code === 4 || (/gh auth login/.test(err.text) && !NO_GITHUB_REMOTE.test(err.text))) throw new PullRequestError("gh_signed_out", "gh on this PC is not signed in to GitHub", 409);
+    if (signInAdvice === "throw" && (code === 4 || (/gh auth login/.test(err.text) && !NO_GITHUB_REMOTE.test(err.text)))) throw new PullRequestError("gh_signed_out", "gh on this PC is not signed in to GitHub", 409);
     return { code, stdout: out.text, stderr: err.text, overflow: out.overflow };
   } finally {
     clearTimeout(timer);
   }
 }
 
+const SIGNED_IN = /Logged in to (\S+) (?:account|as) ([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))\b/;
+/** an entry gh could not sign in with: the lines under it, an "Active account" one too, are its own */
+const NOT_SIGNED_IN = /\b(?:Failed|Timeout trying) to log in to\b/i;
+
+/**
+ * The accounts `gh auth status` says it is signed in to, from its words: gh 2.40 and later write
+ * "Logged in to <host> account <login>" with an "Active account: true" line under the one in use, older
+ * releases "Logged in to <host> as <login>". A token line is never read, whatever it shows.
+ */
+export function signedInAccounts(text: string): GitHubCliAccount[] {
+  const accounts: GitHubCliAccount[] = [];
+  let last: GitHubCliAccount | null = null;
+  for (const line of text.split("\n")) {
+    const found = SIGNED_IN.exec(line);
+    // a host's heading (not indented) or an entry that failed ends the entry before it
+    if (/^\S/.test(line) || NOT_SIGNED_IN.test(line)) last = null;
+    if (found && HOST.test(found[1]!)) {
+      last = { host: found[1]!, login: found[2]!, active: false };
+      accounts.push(last);
+    } else if (last !== null && /Active account:\s*true/i.test(line)) {
+      last.active = true;
+    }
+  }
+  return accounts.slice(0, 20);
+}
+
+/** What Settings → GitHub shows for this PC: whether gh is here, and the accounts it is signed in to */
+export async function githubCliStatus(options: PullRequestOptions = {}): Promise<GitHubCliStatus> {
+  try {
+    // gh writes its report on stdout, or on stderr when an account has a problem: both are read. Its advice to run
+    // gh auth login for one broken account leaves the healthy ones listed, so it is read here, not thrown
+    const run = await runGh(homedir(), ["auth", "status"], options, false, "report");
+    return { gh: "found", accounts: signedInAccounts(`${run.stdout}\n${run.stderr}`) };
+  } catch (error) {
+    if (error instanceof PullRequestError && error.code === "gh_missing") return { gh: "missing" };
+    throw error;
+  }
+}
+
 /** gh's first line of complaint, as one plain line: shown in the view, so no control characters */
 function firstLine(stderr: string): string {
-  return (stderr.split("\n").find((line) => line.trim() !== "") ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/^X\s+/, "").trim().slice(0, 300);
+  return Bun.stripANSI(stderr.split("\n").find((line) => line.trim() !== "") ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/^X\s+/, "").trim().slice(0, 300);
 }
 
 const NO_GITHUB_REMOTE = /none of the git remotes|no git remotes/i;
 
+const noGitHubRemote = () => new PullRequestError("no_github_remote", "No remote of this repository is on a GitHub host gh knows", 409);
+
 function failure(stderr: string, fallback: string): PullRequestError {
   if (/no pull requests found/i.test(stderr)) return new PullRequestError("no_pull_request", "This branch has no pull request", 404);
   if (/not a git repository/i.test(stderr)) return new PullRequestError("not_a_repository", "This folder is not inside a git repository", 409);
-  if (NO_GITHUB_REMOTE.test(stderr)) return new PullRequestError("no_github_remote", "No remote of this repository is on a GitHub host gh knows", 409);
+  if (saysNotTrusted(stderr)) return new PullRequestError(NOT_TRUSTED.code, NOT_TRUSTED.message, NOT_TRUSTED.status);
+  if (NO_GITHUB_REMOTE.test(stderr)) return noGitHubRemote();
   return new PullRequestError("gh_failed", firstLine(stderr) || fallback, 502);
+}
+
+/**
+ * gh says that it is missing or signed out before it looks at the folder. Where the folder holds nothing gh could show,
+ * that is the reason to tell: installing gh or signing in would change nothing.
+ */
+async function withoutGh(cwd: string, error: unknown): Promise<unknown> {
+  if (!(error instanceof PullRequestError) || (error.code !== "gh_missing" && error.code !== "gh_signed_out")) return error;
+  const read = await remotesOf(cwd);
+  if (read === null) return error;
+  if ("urls" in read) return read.urls.some(mayBeGitHub) ? error : noGitHubRemote();
+  // a folder that is gone also keeps gh from starting, which reads as a missing gh
+  if (/cannot change to/i.test(read.refusal)) return new PullRequestError("invalid_cwd", "This folder cannot be read", 409);
+  const refused = failure(read.refusal, "");
+  return refused.code === "gh_failed" ? error : refused;
 }
 
 const record = (value: unknown): Record<string, unknown> => value !== null && typeof value === "object" && !Array.isArray(value) ? value as Record<string, unknown> : {};
 const text = (value: unknown): string | null => typeof value === "string" && value !== "" ? value : null;
-const httpUrl = (value: unknown): string | null => { const url = text(value); return url !== null && /^https?:\/\//.test(url) ? url : null; };
+/** What gh gives as an address, where a browser may be led there. */
+export const httpUrl = (value: unknown): string | null => { const url = text(value); return url !== null && /^https?:\/\//.test(url) ? url : null; };
 
 function checkState(item: Record<string, unknown>): PullRequestCheckState {
   if (item["__typename"] === "StatusContext") {
@@ -242,7 +306,8 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
   const viewArgs = options.prNumber === undefined
     ? ["pr", "view", "--json", PR_FIELDS]
     : ["pr", "view", String(options.prNumber), ...repoArgs, "--json", PR_FIELDS];
-  const viewed = await runGh(cwd, viewArgs, options);
+  // a pull request named with its repository needs no folder
+  const viewed = await runGh(cwd, viewArgs, options).catch(async (error: unknown) => { throw repoArgs.length > 0 ? error : await withoutGh(cwd, error); });
   if (viewed.code !== 0) throw failure(viewed.stderr, "gh could not read this branch's pull request");
   const pr = parseJson(viewed.stdout);
   const url = httpUrl(pr["url"]);
@@ -275,6 +340,7 @@ async function fetchPullRequestView(cwd: string, options: PullRequestOptions): P
   return {
     number,
     title: text(pr["title"]) ?? "",
+    author: text(record(pr["author"])["login"]),
     url,
     state: state === "merged" ? "merged" : state === "closed" ? "closed" : "open",
     draft,
@@ -299,7 +365,7 @@ function startPullRequestFetch(key: string, repoKey: string, cwd: string, option
     repoKey,
     promise: fetchPullRequestView(cwd, options).then((view) => {
       if ((prRepoGeneration.get(repoKey) ?? 0) === gen && (prFreshTtlMs > 0 || prStaleTtlMs > 0)) {
-        lruPut(prCache, key, { view, repoKey, cachedAt: Date.now() }, PR_CACHE_MAX);
+        remember(prCache, key, { view, repoKey, cachedAt: Date.now() }, PR_CACHE_MAX);
       }
       return view;
     }).finally(() => {
@@ -314,15 +380,15 @@ function startPullRequestFetch(key: string, repoKey: string, cwd: string, option
 export async function pullRequestView(cwd: string, options: PullRequestOptions = {}): Promise<PullRequestView> {
   const { key, repoKey } = pullRequestCacheIdentity(cwd, options);
   const now = Date.now();
-  const cached = prCache.get(key);
+  const cached = options.refresh === true ? undefined : prCache.get(key);
   if (cached !== undefined) {
     const age = now - cached.cachedAt;
     if (age < prFreshTtlMs) {
-      lruPut(prCache, key, cached, PR_CACHE_MAX);
+      remember(prCache, key, cached, PR_CACHE_MAX);
       return cached.view;
     }
     if (age < prStaleTtlMs) {
-      lruPut(prCache, key, cached, PR_CACHE_MAX);
+      remember(prCache, key, cached, PR_CACHE_MAX);
       // Stale-while-revalidate: answer immediately and refresh once in the background.
       if (!prInFlight.has(key)) {
         void startPullRequestFetch(key, repoKey, cwd, options).catch(() => {});
@@ -336,8 +402,6 @@ export async function pullRequestView(cwd: string, options: PullRequestOptions =
 
 /** GitHub's log line prefix: an ISO time, then a space */
 const TIMESTAMP = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?Z ?/;
-/** terminal escapes: links and titles (OSC), colours and moves (CSI), and the two-byte ones (`ESC(B`) */
-const ESCAPES = /\u001b\][^\u0007\u001b]*(?:\u0007|\u001b\\)|\u001b\[[0-9;?]*[ -/]*[@-~]|\u001b[ -/]*[0-~]/g;
 /** a sent message holds no control character but tab and newline (packages/protocol/protocol.ts) */
 const CONTROLS = /[\u0000-\u0008\u000b-\u001f\u007f]/g;
 
@@ -351,7 +415,7 @@ export async function pullRequestLog(cwd: string, jobId: string, host: string, o
   // gh api goes to github.com unless told: an Enterprise repository's path and the github.com token must not
   const run = await runGh(cwd, ["api", ...(host === "github.com" ? [] : ["--hostname", host]), `repos/${repoPath}/actions/jobs/${jobId}/logs`], options, true);
   if (run.code !== 0) throw failure(run.stderr, "gh could not read that job's log");
-  const lines = run.stdout.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n").map((line) => line.replace(TIMESTAMP, "").replace(ESCAPES, "").replace(CONTROLS, ""));
+  const lines = run.stdout.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n").split("\n").map((line) => Bun.stripANSI(line.replace(TIMESTAMP, "")).replace(CONTROLS, ""));
   if (run.overflow) lines.shift();
   while (lines.length > 0 && lines.at(-1)!.trim() === "") lines.pop();
   let kept = lines.slice(-PULL_REQUEST_LOG_LINES);

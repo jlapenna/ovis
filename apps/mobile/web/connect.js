@@ -214,7 +214,7 @@ if (!COLUMN) {
 // a machine reached over SSH from this phone: the app's OvisSsh plugin asks the rest on a screen of its own. An app
 // without it (an Android or iOS build before it) has no SSH to offer: the SSH tab's field takes addresses alone, and the
 // column has no SSH row
-// the plugins the app announces to the page before its first script runs (src/lib/nativeApp.ts, hasNativePlugin)
+// the plugins the app announces to the page before its first script runs (next/bridge/lib/nativeApp.ts, hasNativePlugin)
 const sshOffered = (window.Capacitor?.PluginHeaders ?? []).some((header) => header.name === "OvisSsh");
 if (COLUMN) sshWay.hidden = !sshOffered;
 else sshAdd.hidden = !sshOffered;
@@ -267,10 +267,8 @@ cancel.addEventListener("click", () => {
 form.addEventListener("submit", (event) => { event.preventDefault(); void connectField(input.value); });
 
 /**
- * Whether Tailscale is on on this phone, as Android tells (HerdrShell tailscale), asked again when the app comes back
- * (from Tailscale). On the Tailscale tab, off shows one line and Open Tailscale alone, since no Tailscale address opens
- * meanwhile. In the column the field stays, as it takes every address: the line and Open Tailscale come under it while
- * a Tailscale address is in play (showTailscaleOff). An app that cannot tell (iOS, an older Android build) counts as on.
+ * Ask Android about the Tailscale interface again when the app comes back. Another VPN may route the address
+ * even when the interface is missing, so keep the controls available alongside the hint in both layouts.
  */
 let tailscaleOn = true;
 async function checkTailscale() {
@@ -281,7 +279,6 @@ async function checkTailscale() {
   tailscaleOn = on;
   if (COLUMN) { showTailscaleOff(); return; }
   document.getElementById("tailscale-off").hidden = on;
-  document.getElementById("tailscale-on").hidden = !on;
 }
 
 /** The column's Tailscale line: Tailscale off, and a Tailscale address typed or a PC on Tailscale in the list. */

@@ -3,7 +3,8 @@ import { Network } from "lucide-react";
 import type { CLIProxyLogin, CLIProxyLoginStatus, CLIProxyProvider } from "../../../../packages/protocol/protocol.ts";
 import { cliProxyRequest } from "../lib/api.ts";
 import { useT } from "../lib/i18n.ts";
-import { ExternalLink, reserveTab } from "../lib/externalLink.ts";
+import { ExternalLink, reserveTab } from "../../../../next/bridge/lib/externalLink.ts";
+import { Button } from "./ui/Button.tsx";
 
 type Pending = CLIProxyLogin & { readonly provider: CLIProxyProvider };
 const json = (method: string, body: unknown): RequestInit => ({ method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -107,18 +108,21 @@ export function CLIProxyAccountLogin({ provider, active, onStarted, onAccountsCh
           <form onSubmit={(event) => {
             event.preventDefault();
             const form = event.currentTarget;
+            // the address has a one-time code in it: nothing keeps it, not even a send that fails
             const redirect = new FormData(form).get("redirect_url");
+            form.reset();
             setError(null); setBusy(true);
             void cliProxyRequest("/callback", json("POST", { provider: pending.provider, state: pending.state, redirect_url: redirect }))
-              .then(() => form.reset())
               .catch((cause: unknown) => setError(cause instanceof Error ? cause.message : t("Hub request failed")))
               .finally(() => setBusy(false));
           }}>
-            <label className="settings-label" htmlFor={`cliproxy-redirect-${provider}`}>{t("On another device? Paste the address you landed on.")}</label>
-            <input className="input" id={`cliproxy-redirect-${provider}`} name="redirect_url" type="url" required autoComplete="off" />
-            <button className="btn" type="submit" disabled={busy}>{t("Submit")}</button>
+            <div className="flex flex-col gap-1.5 min-w-0">
+              <label className="settings-label" htmlFor={`cliproxy-redirect-${provider}`}>{t("On another device? Paste the address you landed on.")}</label>
+              <input className="input" id={`cliproxy-redirect-${provider}`} name="redirect_url" type="url" required autoComplete="off" />
+            </div>
+            <Button variant="primary" type="submit" disabled={busy}>{t("Submit")}</Button>
           </form>
-        </> : <button className="account-choice flex items-center gap-3 w-full min-h-[var(--touch-target)] p-4 text-start bg-input border border-border rounded-md text-text-strong cursor-pointer hover:enabled:bg-hover disabled:text-text-dim disabled:cursor-default [&>svg]:shrink-0 [&>.agent-mark]:shrink-0 [&>span]:flex [&>span]:flex-col [&>span]:gap-1 [&>span]:min-w-0" type="button" disabled={busy} onClick={() => start(provider)}><Network size={24} aria-hidden="true" /><span><strong>{t("Through the hub")}</strong><span className="settings-hint">{t("Sign in with your hub")}</span></span></button>}
+        </> : <button className="account-choice flex items-center gap-3 w-full min-h-[var(--touch-target)] p-4 text-start bg-elevated border [border-width:var(--hairline)] border-border-hairline [box-shadow:var(--control-shadow)] rounded-md text-text-strong cursor-pointer transition-[background-color,border-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none hover-fine:hover:enabled:bg-hover hover-fine:hover:enabled:border-border disabled:text-text-dim disabled:cursor-default [&>svg]:shrink-0 [&>.agent-mark]:shrink-0 [&>span]:flex [&>span]:flex-col [&>span]:gap-1 [&>span]:min-w-0" type="button" disabled={busy} onClick={() => start(provider)}><Network size={24} aria-hidden="true" /><span><strong>{t("Through the hub")}</strong><span className="settings-hint">{t("Sign in with your hub")}</span></span></button>}
       </div>
   );
 }

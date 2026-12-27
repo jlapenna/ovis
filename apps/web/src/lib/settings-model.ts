@@ -1,20 +1,20 @@
 /** The settings record's shape and its defaults. lib/settings-sanitize.ts reads a stored record into it; lib/settings.ts keeps, saves and applies it. */
 
 import { DEFAULT_THEME, type ThemeId } from "./themes.ts";
-import { NO_CUSTOM_THEMES, type CustomThemes } from "./customThemes.ts";
-import type { LanguageSetting } from "./i18n/language.ts";
+import { NO_CUSTOM_THEMES, type CustomThemes } from "../../../../packages/terminal/themes/customThemes.ts";
+import type { LanguageSetting } from "../../../../next/bridge/lib/i18n/language.ts";
 import type { DoneAlerts } from "../../../../packages/protocol/notify-policy.ts";
 import type { AgentGroupSort } from "../../../../packages/protocol/attention.ts";
-import type { KeyBarExtra } from "./keys.ts";
-import { DEFAULT_KEY_BAR_ITEMS, type KeyBarCustomStyle, type KeyBarItem } from "./keyBar.ts";
+import type { KeyBarExtra } from "../../../../packages/terminal/keys.ts";
+import { DEFAULT_KEY_BAR_ITEMS, type KeyBarCustomStyle, type KeyBarItem } from "../../../../packages/terminal/keyBar.ts";
 import { DEFAULT_MARKDOWN_STYLE, type MarkdownStyle, type ThemeSetting } from "./themeBoot.ts";
 import type { ShortcutOverrides } from "./shortcutBindings.ts";
 import type { StatusIndicators } from "./status.ts";
-import type { PredictiveEcho } from "./terminalInput/predict.ts";
-import type { RendererChoice } from "./ghostty/rendererPick.ts";
+import type { PredictiveEcho } from "../../../../packages/terminal/terminalInput/predict.ts";
+import type { RendererChoice } from "../../../../packages/terminal/ghostty/rendererPick.ts";
 import type { WebLinkTarget } from "./webPanel.ts";
 import type { FileOpenTarget } from "./filePresentation.ts";
-import type { CLAUDE_EFFORTS, CODEX_EFFORTS, AgentModels, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
+import type { CLAUDE_EFFORTS, CODEX_EFFORTS, LaunchDefaultsByAgent, AgentPermissions, ClaudeLaunchMode, CodexLaunchMode } from "./agentLaunchMode.ts";
 
 export type Density = "compact" | "comfortable";
 export type PhoneTabs = "row" | "header";
@@ -35,25 +35,10 @@ export type UsageSort = "manual" | "remaining" | "used";
 export type Palette = ThemeId;
 export type ChatWidth = "narrow" | "default" | "wide" | "full";
 export const CHAT_WIDTHS: readonly ChatWidth[] = ["narrow", "default", "wide", "full"];
-export type VoiceButton = "auto" | "on" | "off";
-export const VOICE_BUTTONS: readonly VoiceButton[] = ["auto", "on", "off"];
-export type VoiceEngineChoice = "auto" | "browser" | "server";
-export const VOICE_ENGINES: readonly VoiceEngineChoice[] = ["auto", "browser", "server"];
-/**
- * The languages dictation can be set to, as BCP 47 tags (SpeechRecognition.lang; the transcribe
- * route takes the first subtag).
- */
-export const DICTATION_LANGUAGES = [
-  "ar-SA", "cs-CZ", "da-DK", "de-DE", "el-GR", "en-GB", "en-US", "es-419", "es-ES", "fi-FI", "fr-FR", "he-IL", "hi-IN",
-  "hu-HU", "id-ID", "it-IT", "ja-JP", "ko-KR", "nb-NO", "nl-NL", "pl-PL", "pt-BR", "pt-PT", "ro-RO", "ru-RU",
-  "sk-SK", "sv-SE", "th-TH", "tr-TR", "uk-UA", "vi-VN", "zh-CN", "zh-TW",
-] as const;
-export type DictationLanguage = "auto" | (typeof DICTATION_LANGUAGES)[number];
-export function isDictationLanguage(value: unknown): value is DictationLanguage {
-  return value === "auto" || DICTATION_LANGUAGES.some((tag) => tag === value);
-}
 
 export type DefaultView = "auto" | "chat" | "terminal";
+export const TERMINAL_DISPLAY_MODES = ["fit", "wrap", "original"] as const;
+export type TerminalDisplayMode = (typeof TERMINAL_DISPLAY_MODES)[number];
 export const WORKING_STYLES = ["wool", "spark", "minimal", "dot"] as const;
 export type WorkingStyle = (typeof WORKING_STYLES)[number];
 export interface FileFontBase { size: number; chat: number; ui: number }
@@ -101,9 +86,10 @@ export interface Settings {
   opencodeParentEnds: boolean;
   /** Settings -> Experimental -> OMP on macOS herdr-core: the server reads an omp pane's chat from the session its omp holds open, through lsof (apps/host/agents/omp/omp.ts ompHeldOpen); off, the chat there falls back to the terminal */
   ompHeldFiles: boolean;
-  restoreReplacedServer: boolean;
   /** hc 0.1.23's restore_screen: a terminal hc brings back after a loss shows the screen it lost (apps/host/herdr-core/restore-screen.ts) */
   restoreLostScreen: boolean;
+  /** an agent is told to hand a web page over for the last press that pays, sends, posts or deletes (packages/protocol/browser-control.ts HAND_OVER); the new screens have its row */
+  pressLastMyself: boolean;
   lockedAgents: string[];
   /** the tabs every browser of the server draws pinned, by key (lib/tabPins.ts) */
   pinnedTabs: string[];
@@ -120,18 +106,21 @@ export interface Settings {
   lightTheme: ThemeId;
   customThemes: CustomThemes;
   markdownStyle: MarkdownStyle;
-  terminalFontSize: number;
+  /** terminal text size in px on this device; null until chosen (13px on narrow/phone screens, 14px on desktop via terminalFontSize) */
+  terminalFontSize: number | null;
+  /** vertical line-height multiplier for terminal rows on this device (1.0–1.6); null until chosen (1.0× on narrow/phone screens, 1.1× on desktop via terminalLineHeightSetting) and kept in its own key (TERMINAL_LINE_HEIGHT_STORAGE_KEY) */
+  terminalLineHeight: number | null;
   /** mouse reports sent to herdr per wheel event in the terminal: 1 is what xterm sends by itself */
   terminalWheelSpeed: number;
   /** the history a herdr-core terminal pane keeps on this device, in MB (one of TERMINAL_SCROLLBACK_MB_CHOICES); a
    *  terminal takes it as it opens. null: TERMINAL_SCROLLBACK_BYTES, Ghostty's 10 MB */
   terminalScrollbackMb: number | null;
-  /** typing drawn in a terminal pane before the PC echoes it (lib/terminalInput/predict.ts), an experiment: Off unless
+  /** typing drawn in a terminal pane before the PC echoes it (packages/terminal/terminalInput/predict.ts), an experiment: Off unless
    *  chosen; Auto draws only while the echo is slow */
   predictiveEcho: PredictiveEcho;
   /** the faint underline under typing not yet echoed */
   predictiveEchoUnderline: boolean;
-  /** what draws a terminal pane's text on this device (lib/ghostty/rendererPick.ts): Auto is WebGL2 on a desktop with a
+  /** what draws a terminal pane's text on this device (packages/terminal/ghostty/rendererPick.ts): Auto is WebGL2 on a desktop with a
    *  real GPU, else DOM; a terminal takes it as it opens */
   terminalRenderer: RendererChoice;
   terminalFontFamily: string;
@@ -163,6 +152,10 @@ export interface Settings {
    *  the grid at its original width, panned sideways. The name and its `ovis:mirror-wrap` key are kept from
    *  when only mirrors folded, so a choice made then still holds. */
   terminalMirrorWrap: boolean | null;
+  /** How a terminal pane fits this screen: "fit" resizes the shared pty to this screen's width; "wrap" keeps
+   *  the pane's original width on the PC and folds long rows to fit this screen; "original" keeps the pane's
+   *  original width and pans sideways to view. Kept in a key of its own (TERMINAL_DISPLAY_MODE_STORAGE_KEY). */
+  terminalDisplayMode: TerminalDisplayMode;
   /** a desktop tab out of use for a moment detaches its pane (PaneTerminal's release) and only watches it, so herdr's own
    *  window keeps the pane at its size; paused where the server cannot watch. */
   releasePaneAway: boolean;
@@ -194,12 +187,17 @@ export interface Settings {
   /** the Side conversations chip in an OMP pane's composer, listing what was asked and answered with `/btw`; off until
    *  chosen, so the composer's row stays minimal */
   composerBtw: boolean;
+  /** a project's menu calls its Collie, whose tab stands first and whose row wears its face (lib/collie.ts) */
+  collie: boolean;
   /** on a touch screen, a chip above the message box offers the prompt the agent suggests next.
    * Not `showSuggestionChip`: that key was on by default until 0.4.9 and is still stored on phones */
   suggestionChip: boolean;
   showThinking: boolean;
   expandThinking: boolean;
   foldWork: boolean;
+  foldUpdates: boolean;
+  /** the tasks a pane handed to others, or was given, above its message box (DelegationCards.tsx); off until chosen */
+  showDelegatedTasks: boolean;
   keepScreenOn: boolean;
   language: LanguageSetting;
   alertsOn: boolean;
@@ -211,24 +209,21 @@ export interface Settings {
   showQuickReplies: boolean;
   /** the plan meters beside Settings in the sidebar (GET /api/usage); off until chosen, as it sends this PC's sign-ins out */
   showUsage: boolean;
+  /** pull requests from each PC's gh: the sidebar's PR badges, the header's Pull requests button and the Files dialog's Pull request tab; on until turned off */
+  showPullRequests: boolean;
   usageCount: UsageCount;
   usageGlance: UsageGlance;
   usageSort: UsageSort;
+  /** `"*"` merges this PC with every connected PC; `""` reads only this PC; otherwise a PC's server_id or roster id */
+  usageSource: string;
   defaultView: DefaultView;
   usageOrder: string[];
   usageHidden: string[];
-  /** the microphone button in the composer and the terminal input line; nothing is recorded until it is pressed */
-  voiceInput: VoiceButton;
-  voiceLanguage: DictationLanguage;
-  voiceEngine: VoiceEngineChoice;
-  voicePolishChat: boolean;
-  voicePolishTerminal: boolean;
   wrapCode: boolean;
   editTextFiles: boolean;
   reopenFileOnReturn: boolean;
   diffStyle: DiffStyle;
   fileOpen: FileOpenTarget;
-  filesPanel: boolean;
   webLinks: WebLinkTarget;
   reuseExternalLinkTab: boolean;
   /** the mode a Claude Code started from the new workspace, tab and worktree dialogs runs in (lib/agentLaunchMode.ts); default adds no flag */
@@ -248,11 +243,16 @@ export interface Settings {
   /** Settings -> Permissions: the permission flag each other agent starts with from Ovis (lib/agentLaunchMode.ts AGENT_PERMISSIONS); an agent absent adds none */
   agentPermissions: AgentPermissions;
   /** Settings -> Models: the model and effort each agent other than Claude Code and Codex starts with (lib/agentLaunchMode.ts) */
-  agentModels: AgentModels;
+  agentModels: LaunchDefaultsByAgent;
 }
 
 export const DIFF_STYLES = ["unified", "split"] as const;
 export type DiffStyle = (typeof DIFF_STYLES)[number];
+
+export const TERMINAL_FONT_DEFAULT_DESKTOP = 14;
+export const TERMINAL_FONT_DEFAULT_MOBILE = 13;
+export const TERMINAL_LINE_HEIGHT_DEFAULT_DESKTOP = 1.1;
+export const TERMINAL_LINE_HEIGHT_DEFAULT_MOBILE = 1.0;
 
 export const DEFAULT_SETTINGS: Settings = {
   terminalInputMode: "auto",
@@ -284,8 +284,8 @@ export const DEFAULT_SETTINGS: Settings = {
   agentLocks: false,
   opencodeParentEnds: false,
   ompHeldFiles: false,
-  restoreReplacedServer: false,
   restoreLostScreen: false,
+  pressLastMyself: true,
   lockedAgents: [],
   pinnedTabs: [],
   agentNamedGroups: false,
@@ -300,7 +300,8 @@ export const DEFAULT_SETTINGS: Settings = {
   lightTheme: DEFAULT_THEME,
   customThemes: NO_CUSTOM_THEMES,
   markdownStyle: DEFAULT_MARKDOWN_STYLE,
-  terminalFontSize: 13,
+  terminalFontSize: null,
+  terminalLineHeight: null,
   terminalWheelSpeed: 1,
   terminalFontFamily: "",
   paneClipboard: true,
@@ -317,6 +318,7 @@ export const DEFAULT_SETTINGS: Settings = {
   keyBarHaptics: false,
   terminalSecretField: null,
   terminalMirrorWrap: null,
+  terminalDisplayMode: "fit",
   releasePaneAway: false,
   followHerdrFocus: false,
   codexDrag: false,
@@ -336,10 +338,13 @@ export const DEFAULT_SETTINGS: Settings = {
   composerPasteSend: false,
   composerAttachLongPaste: true,
   composerBtw: false,
+  collie: false,
   suggestionChip: false,
   showThinking: false,
   expandThinking: false,
   foldWork: true,
+  foldUpdates: false,
+  showDelegatedTasks: false,
   keepScreenOn: false,
   language: "system",
   alertsOn: true,
@@ -349,23 +354,19 @@ export const DEFAULT_SETTINGS: Settings = {
   quickReplies: ["continue", "yes", "no", "commit and push", "retry"],
   showQuickReplies: false,
   showUsage: false,
+  showPullRequests: true,
   usageCount: "left",
   usageGlance: "session",
   usageSort: "manual",
+  usageSource: "*",
   defaultView: "auto",
   usageOrder: [],
   usageHidden: [],
-  voiceInput: "off",
-  voiceLanguage: "auto",
-  voiceEngine: "auto",
-  voicePolishChat: true,
-  voicePolishTerminal: false,
   wrapCode: false,
   editTextFiles: false,
   reopenFileOnReturn: false,
   diffStyle: "unified",
-  fileOpen: "popup",
-  filesPanel: false,
+  fileOpen: "split",
   webLinks: "tab",
   reuseExternalLinkTab: false,
   claudeLaunchMode: "default",

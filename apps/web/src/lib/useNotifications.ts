@@ -1,13 +1,14 @@
 import { useCallback, useEffect, useRef, useState, type Dispatch, type RefObject, type SetStateAction } from "react";
-import { recordConfirmation } from "./pushConfirm.ts";
+import { recordConfirmation } from "../../../../next/bridge/lib/pushConfirm.ts";
 import type { AlertPrefs } from "../../../../packages/protocol/notify-policy.ts";
 import type { Settings } from "./settings-model.ts";
 import { ApiError } from "@ovis/sdk/host";
 import { sendTestPush } from "./api.ts";
-import { notificationState, refreshNotificationState, requestNotificationPermission, type NotificationState } from "./notifications.ts";
-import { ensurePushSubscription, pushSupported, registeredPushEndpoint, removePushSubscription } from "./push.ts";
-import { refreshPushHealth, resetPushHealth, runPushAction, type PushActionOutcome, type PushActionResult } from "./pushHealth.ts";
-import { hasNativePlugin, PUSH_PLUGIN } from "./nativeApp.ts";
+import { notificationState, refreshNotificationState, requestNotificationPermission, type NotificationState } from "../../../../next/bridge/lib/notifications.ts";
+import { visiting } from "./newScreens.ts";
+import { ensurePushSubscription, heldPushSubscription, pushStillStands, pushSupported, registeredPushEndpoint, removeOtherPushSubscriptions, removePushSubscription } from "../../../../next/bridge/lib/push.ts";
+import { refreshPushHealth, resetPushHealth, runPushAction, type PushActionOutcome, type PushActionResult } from "../../../../next/bridge/lib/pushHealth.ts";
+import { hasNativePlugin, PUSH_PLUGIN } from "../../../../next/bridge/lib/nativeApp.ts";
 
 /**
  * The PC's own answer is an ApiError (a retired endpoint the browser keeps handing over is "gone"), and a
@@ -19,13 +20,20 @@ export function subscribeFailure(error: unknown): PushActionResult {
   return error instanceof TypeError ? "unregistered" : "refused";
 }
 
+const REGISTER_AGAIN_MS = 30_000;
+
+/** The PC did not answer, or something in front of it said it is not there: it may be back in a moment. */
+function pcAway(error: unknown): boolean {
+  return error instanceof TypeError || error instanceof ApiError && error.status >= 500;
+}
+
 export function repairOutcome(result: PushActionResult): PushActionOutcome {
   return result === "sent" ? { result, endpoint: registeredPushEndpoint() } : { result };
 }
 
 export function useNotificationState() {
   const [notifications, setNotifications] = useState<NotificationState>(() => notificationState());
-  // in the phone app the permission is the app's (lib/notifications.ts): read from the app at load,
+  // in the phone app the permission is the app's (next/bridge/lib/notifications.ts): read from the app at load,
   // and again whenever the page comes back, as it may have been changed in the phone's Settings
   // meanwhile. A browser page hears a permission taken back (in the site's settings: alerts are then not on,
   // #3907 review), when it comes back and while it stays in view. A grant there is not taken as alerts on: it
@@ -93,7 +101,7 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
     try {
       let endpoint: string | null;
       try {
-        endpoint = await ensurePushSubscription(alertsRef.current);
+        endpoint = await ensurePushSubscription(alertsRef.current, visiting);
       } catch (err) {
         console.warn("web push unavailable, alerts stay tab-only", err);
         return subscribeFailure(err);
@@ -129,13 +137,17 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
     void runPushAction("repair", async () => repairOutcome(await enableNotifications()), () => alertsOnRef.current);
   }, [enableNotifications]);
 
-  // in the app, alerts turned off while the PC could not be told keep the app's endpoint (lib/push.ts),
-  // and the phone goes on getting this PC's alerts until the PC forgets it.
+  // Alerts off leaves no subscription behind: the switch is one for the site, so another PC's page may have been the
+  // one to turn it, and in the phone app a PC that could not be told keeps the app's endpoint (next/bridge/lib/push.ts). What
+  // could not be ended is tried again when the page is back in view.
   useEffect(() => {
-    if (locked !== false || alertsOn || !hasNativePlugin(PUSH_PLUGIN)) return;
+    if (locked !== false || alertsOn) return;
+    resetPushHealth();
     const retry = () => {
       if (alertsOnRef.current) return;
+      setPushOn(false);
       removePushSubscription().catch((err) => console.warn("could not drop the push subscription", err));
+      removeOtherPushSubscriptions(() => !alertsOnRef.current).catch((err) => console.warn("could not drop the other PCs' push subscriptions", err));
     };
     const onVisible = () => { if (document.visibilityState === "visible") retry(); };
     retry();
@@ -153,18 +165,41 @@ export function useNotificationSwitch({ updateSettings, locked, notifications, s
       return;
     }
     let cancelled = false;
-    ensurePushSubscription(alerts)
-      .then((endpoint) => {
-        if (!cancelled) setPushOn(endpoint !== null);
-      })
-      .catch(() => {
-        if (!cancelled) setPushOn(false);
-      })
-      .finally(() => {
-        if (!cancelled) void refreshPushHealth(true);
-      });
+    let failed = false;
+    let again: ReturnType<typeof setTimeout> | undefined;
+    const register = (): void => {
+      clearTimeout(again);
+      ensurePushSubscription(alerts, visiting)
+        .then((endpoint) => {
+          failed = false;
+          if (!cancelled) setPushOn(endpoint !== null);
+        })
+        .catch(async (error: unknown) => {
+          failed = true;
+          // a PC that restarts as the page loads still pushes to the subscription it has: this page then tells nothing itself
+          const stands = await pushStillStands();
+          if (cancelled) return;
+          setPushOn(stands);
+          // two tries can share one registration, and fail with it
+          clearTimeout(again);
+          if (pcAway(error)) again = setTimeout(register, REGISTER_AGAIN_MS);
+        })
+        .finally(() => {
+          if (!cancelled) void refreshPushHealth(true);
+        });
+    };
+    const onVisible = (): void => {
+      if (document.visibilityState !== "visible" || !alertsOnRef.current) return;
+      if (failed) { register(); return; }
+      // ended meanwhile by another PC's page, where alerts went off and on again
+      heldPushSubscription().then((held) => { if (held === null && !cancelled && alertsOnRef.current) register(); }, () => undefined);
+    };
+    register();
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       cancelled = true;
+      clearTimeout(again);
+      document.removeEventListener("visibilitychange", onVisible);
     };
   }, [locked, notifications, alerts, alertsOn]);
 

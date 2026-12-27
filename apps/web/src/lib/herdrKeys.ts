@@ -3,15 +3,15 @@
  * herdr's prefix (Ctrl+B unless its config.toml says otherwise), then a key herdr binds to one of
  * the actions in packages/protocol/herdr-keys.ts runs the app's own action for it.
  */
-import { tally } from "./usageCounters.ts";
+import { tally, usageCounters } from "./usageCounters.ts";
 import type { TelemetryAction } from "../../../../packages/protocol/telemetry.ts";
 import { useEffect, useState } from "react";
 import { bindingChords, parseHerdrBinding, type HerdrChord, type HerdrKeys, type HerdrPrefixAction } from "../../../../packages/protocol/herdr-keys.ts";
 import type { AppActions } from "./actions.ts";
-import { ApiError } from "@ovis/sdk/host";
 import { herdrKeys, loadHerdrUi } from "./herdrUi.ts";
 import { useT } from "./i18n.ts";
-import { useSettings } from "./settings.ts";
+import { useSettingsSelector } from "./settingsSelectors.ts";
+import { saidReason } from "./userError.ts";
 import { isAppShortcut, isRecordingShortcut, shortcutEventKey, type ShortcutEventLike } from "./shortcuts.ts";
 
 /**
@@ -127,9 +127,10 @@ function keepsKeys(target: EventTarget | null): boolean {
 }
 
 export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice: (text: string) => void): boolean {
-  const { settings } = useSettings();
+  const herdrPrefixKeys = useSettingsSelector((settings) => settings.herdrPrefixKeys);
+  const shortcutOverrides = useSettingsSelector((settings) => settings.shortcutOverrides);
   const t = useT();
-  const on = enabled && settings.herdrPrefixKeys;
+  const on = enabled && herdrPrefixKeys;
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     setArmed(false);
@@ -141,7 +142,7 @@ export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice
       const keys = herdrKeys();
       const map = keys === null ? null : compileHerdrKeys(keys);
       if (map === null || isRecordingShortcut()) return;
-      if (keepsKeys(event.target) || isAppShortcut(event, settings.shortcutOverrides)) { if (waiting) disarm(); return; }
+      if (keepsKeys(event.target) || isAppShortcut(event, shortcutOverrides)) { if (waiting) disarm(); return; }
       const step = herdrKeyStep(map, waiting, event);
       if (step.kind === "ignore") return;
       if (step.kind === "pass") { if (waiting) disarm(); return; }
@@ -150,7 +151,9 @@ export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice
       if (step.kind === "hold") return;
       if (step.kind === "arm") { waiting = true; setArmed(true); return; }
       disarm();
-      if (step.kind === "run") runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: reason instanceof ApiError ? reason.detail : reason instanceof Error ? reason.message : String(reason) })));
+      if (step.kind !== "run") return;
+      tally(() => usageCounters.count("herdr_prefix"));
+      runHerdrAction(actions, step.action, step.index, (reason) => notice(t("New terminal failed: {reason}", { reason: saidReason(reason, t) })));
     };
     window.addEventListener("keydown", onKeyDown, true);
     window.addEventListener("blur", disarm);
@@ -162,6 +165,6 @@ export function useHerdrPrefixKeys(actions: AppActions, enabled: boolean, notice
       window.removeEventListener("pointerdown", disarm, true);
       document.removeEventListener("visibilitychange", disarm);
     };
-  }, [on, actions, notice, t, settings.shortcutOverrides]);
+  }, [on, actions, notice, t, shortcutOverrides]);
   return armed;
 }

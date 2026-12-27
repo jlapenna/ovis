@@ -7,12 +7,12 @@ import { ExternalLink, Link2, Share2 } from "lucide-react";
 
 import { RowMenu, type RowMenuItem } from "./RowMenu.tsx";
 import { LONG_PRESS_CLICK_MS, LONG_PRESS_MS, LONG_PRESS_SLOP } from "./TabStrip.tsx";
-import { copyText } from "../lib/clipboard.ts";
+import { copyText } from "../../../../next/bridge/lib/clipboard.ts";
 import { useT } from "../lib/i18n.ts";
-import { inAndroidApp } from "../lib/nativeApp.ts";
-import { inIosHomeScreenApp } from "../lib/safariLinks.ts";
-import { useSettings } from "../lib/settings.ts";
-import { openExternal } from "../lib/externalLink.ts";
+import { inAndroidApp } from "../../../../next/bridge/lib/nativeApp.ts";
+import { inIosHomeScreenApp } from "../../../../next/bridge/lib/safariLinks.ts";
+import { useSettingsSelector } from "../lib/settingsSelectors.ts";
+import { openExternal } from "../../../../next/bridge/lib/externalLink.ts";
 
 export function pressedLink(event: MouseEvent): HTMLAnchorElement | null {
   // Android ends a dragged text selection with a contextmenu typed "mouse": that is the selection's, not the link's
@@ -31,7 +31,7 @@ function hostOf(href: string): string {
 
 export function MarkdownLinkMenu() {
   const t = useT();
-  const { settings } = useSettings();
+  const reuseExternalLinkTab = useSettingsSelector((settings) => settings.reuseExternalLinkTab);
   const [pressed, setPressed] = useState<{ link: HTMLAnchorElement; point: { x: number; y: number } } | null>(null);
   const close = useCallback(() => setPressed(null), []);
   // the iOS long press whose lift may still click its link; Open link clears it, so its own click is not dropped
@@ -121,7 +121,7 @@ export function MarkdownLinkMenu() {
     { id: "open", label: t("Open link"), icon: ExternalLink, run: () => {
       opened.current = null;
       if (link.isConnected) link.click();
-      else openExternal(href, "link", settings.reuseExternalLinkTab);
+      else openExternal(href, "link", reuseExternalLinkTab);
     } },
     ...(typeof navigator.share === "function" ? [{ id: "share", label: t("Share link"), icon: Share2, run: () => {
       // the share sheet rejects when the user closes it: nothing to tell them

@@ -5,19 +5,21 @@ import { useEffect, useEffectEvent, useState } from "react";
 import { ChevronRight } from "lucide-react";
 
 import { PROVIDER_NAMES } from "../lib/account/providerNames.ts";
-import { ACCOUNT_PCS_CHANGED_EVENT, type MyPc } from "../lib/account/myPcs.ts";
+import { ACCOUNT_PCS_CHANGED_EVENT, type MyPc } from "../../../../next/bridge/lib/account/myPcs.ts";
 import type { AccountService } from "../../../../packages/account/service.ts";
 import { SignedOutError } from "../../../../packages/account/service-wire.ts";
 import type { AccountProvider, AccountSession } from "../../../../packages/account/store.ts";
 import { useT } from "../lib/i18n.ts";
-import { nameTails } from "../lib/pcNames.ts";
+import { nameTails } from "../../../../next/bridge/lib/pcNames.ts";
 import { pcRow, type PcRow } from "../lib/relay/pcRow.ts";
-import type { PcStatus } from "../lib/relay/pcStatus.ts";
-import { serverScopePath } from "../lib/shellMode.ts";
+import type { PcStatus } from "../../../../next/bridge/lib/relay/pcStatus.ts";
+import { serverScopePath } from "../../../../next/bridge/lib/shellMode.ts";
 import { ConnectionLine } from "./ConnectionLine.tsx";
 import { CheckOpenAgain, AddBack, usePagePcRow, type PageAccountRow } from "./PagePcs.tsx";
 import { outOfReachReason, pcWordText } from "./relayPcState.tsx";
 import { StatusDot } from "./StatusDot.tsx";
+import { badgeClasses } from "./ui/Badge.tsx";
+import { UiFrame, UiFramePanel } from "./ui/Frame.tsx";
 
 /**
  * The providers' own marks, as their brand rules ask for a sign-in button: GitHub's and Apple's in
@@ -157,13 +159,13 @@ export async function signInOfAccount(service: Pick<AccountService, "session">, 
   return session;
 }
 
-/** The start of a PC's relay ID after its name, where another PC drawn beside it has that name (lib/pcNames.ts). */
+/** The start of a PC's relay ID after its name, where another PC drawn beside it has that name (next/bridge/lib/pcNames.ts). */
 export function NameTail({ tail }: { readonly tail: string | undefined }) {
   return tail === undefined ? null : <span className="relay-shell-pc-tail font-normal text-text-dim"> · {tail}</span>;
 }
 
 /** The account's PCs in a PC's own Settings list, one row each; an offline one is removed in Manage account. `tails`: by relay ID. */
-export function AccountPcRows({ rows, onChanged, tails, selected }: { readonly rows: readonly PageAccountRow[]; readonly selected?: string | null; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
+export function AccountPcRows({ rows, onChanged, tails }: { readonly rows: readonly PageAccountRow[]; readonly onChanged: () => void; readonly tails?: ReadonlyMap<string, string> }) {
   const t = useT();
   const refresh = useEffectEvent(onChanged);
   useEffect(() => {
@@ -174,9 +176,9 @@ export function AccountPcRows({ rows, onChanged, tails, selected }: { readonly r
   return rows.map(({ pc, row }) => {
     const word = pcWordText(row.word, t);
     const description = "paired" in pc ? listedPcStateText(pc, t, row) : word;
-    return <li key={pc.server_id} className={`devices-row${row.word === "off" || row.word === "update" || row.word === "failed" ? " is-away" : ""}${selected === pc.server_id ? " is-orbit-selected" : ""}`} data-pc-state={row.word} data-account-pc={pc.server_id}>
+    return <li key={pc.server_id} className={`devices-row${row.word === "off" || row.word === "update" || row.word === "failed" ? " is-away" : ""}`} data-pc-state={row.word} data-account-pc={pc.server_id}>
       <div className="devices-name">
-        <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className="devices-kind">PC</span></span>
+        <span className="settings-label">{pc.name}<NameTail tail={tails?.get(pc.server_id)} /><span className={badgeClasses("devices-kind ml-[var(--space-2)] align-middle", { tone: "neutral" })}>PC</span></span>
         <span className="settings-description">{row.word === "unknown" && "paired" in pc ? `${word} · ${description}` : description}</span>
       </div>
       <CheckOpenAgain retry={row.retryOpen} /><AddBack run={row.addBack} />
@@ -218,34 +220,38 @@ export function CheckPcsButton({ status, onCheck }: { readonly status: ReadonlyM
 export function AccountPcList({ pcs, onJoin, status }: { readonly pcs: readonly MyPc[]; readonly onJoin?: (pc: MyPc) => void; readonly status?: ReadonlyMap<string, PcStatus> }) {
   const t = useT();
   const pageRow = usePagePcRow();
-  // two PCs of one name are told apart by the start of their relay IDs (lib/pcNames.ts)
+  // two PCs of one name are told apart by the start of their relay IDs (next/bridge/lib/pcNames.ts)
   const tails = nameTails(pcs.map((pc) => ({ key: pc.server_id, name: pc.name, serverId: pc.server_id })));
   return (
-    <ul className="relay-shell-pcs mt-2 mb-4 list-none border-t border-border p-0">
-      {pcs.map((pc) => {
-        const probe = status?.get(pc.server_id);
-        const row = pageRow(pc.server_id, { pc, probe });
-        // Without a check this is the pairing mark, not evidence of a successful probe.
-        const dot = row.dot ?? (probe === undefined ? (pc.paired ? "ready" : "needs-you") : undefined);
-        const body = (
-          <span className="account-pc-text flex min-w-0 flex-1 flex-col">
-            <span className="relay-shell-pc-name min-w-0 flex-1 wrap-anywhere">{pc.name}<NameTail tail={tails.get(pc.server_id)} /></span>
-            {probe && row.word !== "update"
-              ? <PcStatusLine row={row} lastSeenAt={pc.last_seen_at} />
-              : <span className="account-pc-state inline-flex items-center gap-1 text-sm font-normal wrap-anywhere text-text-dim">{dot && <StatusDot state={dot} size="inline" />}{accountPcStateText(pc, t, row)}</span>}
-          </span>
-        );
-        return (
-          <li key={pc.server_id} className="border-b border-border" data-pc-state={row.word}>
-            {pc.paired
-              ? <a className="relay-shell-pc flex min-h-[var(--touch-target)] items-center gap-3 py-2 text-md font-medium text-text-strong no-underline hover:text-accent" href={serverScopePath(pc.server_id)}>{body}<ChevronRight className="relay-shell-pc-glyph size-[var(--icon-size)] flex-none text-text-dim" aria-hidden="true" /></a>
-              : pc.join && onJoin
-                ? <button type="button" className="relay-shell-pc account-pc-join flex min-h-[var(--touch-target)] w-full cursor-pointer items-center gap-3 border-0 bg-transparent py-2 text-start font-[inherit] text-md font-medium text-text-strong no-underline hover:text-accent" onClick={() => onJoin(pc)}>{body}<ChevronRight className="relay-shell-pc-glyph size-[var(--icon-size)] flex-none text-text-dim" aria-hidden="true" /></button>
-                : <div className="relay-shell-pc account-pc-waiting flex min-h-[var(--touch-target)] items-center gap-3 py-2 text-md font-medium text-text-strong no-underline">{body}</div>}
-            <CheckOpenAgain retry={row.retryOpen} /><AddBack run={row.addBack} />
-          </li>
-        );
-      })}
-    </ul>
+    <UiFrame className="mt-2 mb-4">
+      <UiFramePanel className="overflow-hidden">
+        <ul className="relay-shell-pcs m-0 list-none divide-y divide-border-hairline p-0">
+          {pcs.map((pc) => {
+            const probe = status?.get(pc.server_id);
+            const row = pageRow(pc.server_id, { pc, probe });
+            // Without a check this is the pairing mark, not evidence of a successful probe.
+            const dot = row.dot ?? (probe === undefined ? (pc.paired ? "ready" : "needs-you") : undefined);
+            const body = (
+              <span className="account-pc-text flex min-w-0 flex-1 flex-col">
+                <span className="relay-shell-pc-name min-w-0 flex-1 wrap-anywhere">{pc.name}<NameTail tail={tails.get(pc.server_id)} /></span>
+                {probe && row.word !== "update"
+                  ? <PcStatusLine row={row} lastSeenAt={pc.last_seen_at} />
+                  : <span className="account-pc-state inline-flex items-center gap-1 text-sm font-normal wrap-anywhere text-text-dim">{dot && <StatusDot state={dot} size="inline" />}{accountPcStateText(pc, t, row)}</span>}
+              </span>
+            );
+            return (
+              <li key={pc.server_id} className="px-[var(--space-3)]" data-pc-state={row.word}>
+                {pc.paired
+                  ? <a className="relay-shell-pc flex min-h-[var(--touch-target)] items-center gap-3 py-2 text-md font-medium text-text-strong no-underline hover-fine:hover:text-accent" href={serverScopePath(pc.server_id)}>{body}<ChevronRight className="relay-shell-pc-glyph size-[var(--icon-size)] flex-none text-text-dim" aria-hidden="true" /></a>
+                  : pc.join && onJoin
+                    ? <button type="button" className="relay-shell-pc account-pc-join flex min-h-[var(--touch-target)] w-full cursor-pointer items-center gap-3 border-0 bg-transparent py-2 text-start font-[inherit] text-md font-medium text-text-strong no-underline hover-fine:hover:text-accent" onClick={() => onJoin(pc)}>{body}<ChevronRight className="relay-shell-pc-glyph size-[var(--icon-size)] flex-none text-text-dim" aria-hidden="true" /></button>
+                    : <div className="relay-shell-pc account-pc-waiting flex min-h-[var(--touch-target)] items-center gap-3 py-2 text-md font-medium text-text-strong no-underline">{body}</div>}
+                <CheckOpenAgain retry={row.retryOpen} /><AddBack run={row.addBack} />
+              </li>
+            );
+          })}
+        </ul>
+      </UiFramePanel>
+    </UiFrame>
   );
 }

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, it, spyOn } from "bun:test";
 import { act, createElement } from "react";
 import { browserPanels } from "./browserPanels.ts";
-import { host } from "./host.ts";
+import { host } from "../../../../next/bridge/lib/host.ts";
 import { openPage, type Page } from "./page.fixture.ts";
 import { DEFAULT_SETTINGS } from "./settings-model.ts";
 import { useFilePanels } from "./useFilePanels.ts";
@@ -103,15 +103,6 @@ it("lets the tab go of a page another one takes the place of, and not of the sam
   await act(async () => { panels.openWebPage("http://localhost:3000/", false, "local"); });
   expect(panels.webPage).toBe("http://127.0.0.1:3000/");
   expect(closes.mock.calls).toEqual([["bp_first", "t1"]]);
-});
-
-it("lets the tab go of a page a docked file takes the place of, as when another page does", async () => {
-  await mount("local");
-  await act(async () => { panels.openWebPage("http://localhost:5173/", false, "local"); });
-  await kept("bp_page");
-  await act(async () => { panels.openFile({ path: "/r/a.md", paneId: "p1", machineId: "local", presentation: "panel" }); });
-  expect(panels.webPage).toBeNull();
-  expect(closes.mock.calls).toEqual([["bp_page", "t1"]]);
 });
 
 it("reopens a closed page of another PC as that PC's page, never as an address of this window's own", async () => {

@@ -1,5 +1,5 @@
-// first: every module below may call a built-in older browsers lack (lib/builtins.ts)
-import "./lib/builtins.ts";
+// first: every module below may call a built-in older browsers lack (next/bridge/lib/builtins.ts)
+import "../../../next/bridge/lib/builtins.ts";
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import type { Root } from "react-dom/client";
@@ -17,10 +17,13 @@ import { loadChatView } from "./components/chatViewLoader.ts";
 import { SettingsDialog } from "./components/lazySurfaces.ts";
 import { RenderBoundary } from "./components/RenderBoundary.tsx";
 import { SignInReturn } from "./components/SignInReturn.tsx";
+import { browserOtherPcs } from "./lib/account/browserPcs.ts";
+import { installOtherPcs, routedTransport } from "./lib/relay/otherPcs.ts";
+import { nativeTransport, setTransport } from "../../../next/bridge/lib/transport.ts";
 import { CALLBACK_PATH, takeReturn } from "./lib/account/ownWindow.ts";
 import { readerFromSearch, reloadWhenReaderChanges } from "./lib/fileReader.ts";
 import { monoFaceArrived } from "./lib/fontFamily.ts";
-import { preloadGhostty } from "./lib/ghostty/vt.ts";
+import { preloadGhostty } from "../../../packages/terminal/ghostty/vt.ts";
 import { lazyComponent } from "./lib/lazyChunk.ts";
 import { pageSearch } from "./lib/pageQuery.ts";
 import { reloadRestoredAppPage } from "./lib/pageRestore.ts";
@@ -28,9 +31,9 @@ import { defaultLens } from "./lib/paneLens.ts";
 import { bootRelayShell } from "./lib/relay/boot.ts";
 import { loadLanguage, resolveLanguage } from "./lib/i18n.ts";
 import { loadRelayShell } from "./lib/relay.ts";
-import { loadSettings, SettingsProvider } from "./lib/settings.ts";
+import { loadSettings, mobileTerminalViewport, SettingsProvider, terminalFontSize } from "./lib/settings.ts";
 import { DEFAULT_SETTINGS } from "./lib/settings-model.ts";
-import { shellMode } from "./lib/shellMode.ts";
+import { shellMode } from "../../../next/bridge/lib/shellMode.ts";
 import { isReportableWindowError } from "./lib/uncaughtErrors.ts";
 import "./lib/viewport.ts";
 import { watchSheetExits } from "./lib/sheets.ts";
@@ -55,17 +58,18 @@ function startupSettings() {
 }
 const initialSettings = startupSettings();
 const query = new URLSearchParams(pageSearch());
-const SLOW_ENTRY_MS = 50;
-const slowEntry = () => (performance.getEntriesByName(import.meta.url, "resource")[0]?.duration ?? 0) >= SLOW_ENTRY_MS;
 if (signInReturn === null && reader === null && !query.get("settings")) {
   const view = query.get("view");
   const coarse = window.matchMedia?.("(pointer: coarse)").matches === true;
   const openingView = view === "terminal" || view === "chat" ? view : defaultLens(null, initialSettings.defaultView, coarse);
   if (openingView === "chat") {
     loadChatView();
-  } else if (view === "terminal" && slowEntry()) {
+  } else if (openingView === "terminal") {
     void preloadGhostty();
-    void monoFaceArrived(DEFAULT_SETTINGS.terminalFontSize);
+    // Defer terminal font preload past window.load so navigation never blocks if a font fetch is slow.
+    const preloadMono = () => { void monoFaceArrived(terminalFontSize(initialSettings, mobileTerminalViewport())); };
+    if (document.readyState === "complete") preloadMono();
+    else window.addEventListener("load", preloadMono, { once: true });
   }
 }
 
@@ -119,4 +123,12 @@ const languageReady = new Promise<void>((resolve) => {
 const opening = (signInReturn !== null ? null : reader !== null ? FileReader.preload()
   : query.get("settings") ? SettingsDialog.preload() : null)?.catch(() => undefined);
 if (shellMode() === "relay") bootRelayShell(mount, renderApp, () => Promise.all([loadRelayShell(), languageReady, opening]).then(([shell]) => shell));
-else void Promise.all([languageReady, opening]).then(renderApp);
+else {
+  // Install before the first roster, selection and socket. A browser drives other PCs directly (via account or browser-saved pairings).
+  if (signInReturn === null && reader === null) {
+    const peers = browserOtherPcs();
+    installOtherPcs(peers);
+    setTransport(routedTransport(nativeTransport, peers));
+  }
+  void Promise.all([languageReady, opening]).then(renderApp);
+}

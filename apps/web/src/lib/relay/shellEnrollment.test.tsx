@@ -1,22 +1,20 @@
-import { setShellRoute } from "./shellRoute.ts";
-import { prepareHandoff } from "./pairingHandoff.ts";
 import { afterEach, beforeEach, describe, expect, it } from "bun:test";
 import { createElement, isValidElement, type ReactNode } from "react";
-import { renderToStaticMarkup } from "react-dom/server";
+import { openPage } from "../page.fixture.ts";
 import { ACCOUNT_FEATURE, RELAY_PROTOCOL } from "../../../../../packages/mux/relay-mux.ts";
 import { encodeOffer } from "../../../../../packages/mux/relay-offer.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../../packages/mux/relay-e2ee.ts";
 import { deriveServerId } from "../../../../../packages/crypto/relay-server-proof.ts";
 import { RelayShell, type RelayShellProps } from "../../components/RelayShell.tsx";
 import { ReadyCheckpoint } from "../../components/RelayShellScreens.tsx";
-import { myPcs } from "../account/myPcs.ts";
+import { myPcs } from "../../../../../next/bridge/lib/account/myPcs.ts";
 import { memoryAccountStore } from "../../../../../packages/account/store.ts";
 import { SettingsProvider } from "../settings.ts";
-import { nativeTransport, setTransport } from "../transport.ts";
-import type { RelayDevice, ShellDeviceStore } from "./device.ts";
+import { nativeTransport, setTransport } from "../../../../../next/bridge/lib/transport.ts";
+import type { RelayDevice, ShellDeviceStore } from "../../../../../next/bridge/lib/relay/device.ts";
 import { mountRelayShell } from "./shell.tsx";
 import { createShellTestPage } from "./shell.fixture.ts";
-import { RelayTransport } from "./transport.ts";
+import { RelayTransport } from "../../../../../next/bridge/lib/relay/transport.ts";
 
 let waiting: (() => void)[] = [];
 /** Told by every fake of a pairing when what it holds changes: a render, a request or a store write. */
@@ -83,7 +81,6 @@ describe("account pairing completion", () => {
       render(node.props.children);
     };
     const current = (): RelayShellProps => { if (!props) throw new TypeError("Shell not rendered"); return props; };
-    if (options.code === undefined) setShellRoute({ handoff: await prepareHandoff(accountStore, offer, { sheet: { mode: "new", server_id: offer.server_id } }) });
     const mountAt = (entryUrl: string) => mountRelayShell({
       container: Object.create(null), entryUrl, shellVersion: "1.0.0", store, accountStore,
       accountService: "https://account.ovis.sh", accountFetch: async () => Response.json({ pcs: [] }),
@@ -143,7 +140,13 @@ describe("account pairing completion", () => {
     await until(() => { const state = run.current().state; return state.kind === "ready" && state.enrollment === "failed"; });
     const state = run.current().state;
     expect(JSON.stringify(state)).not.toContain("private enrollment diagnostic");
-    expect(renderToStaticMarkup(createElement(SettingsProvider, { children: createElement(ReadyCheckpoint, { open() {}, cancel() {}, retry() {}, ...(state.kind === "ready" ? { state } : {}) }) }))).toContain("Try again");
+    const checkpointPage = openPage("https://app.ovis.sh/");
+    try {
+      await checkpointPage.render(createElement(SettingsProvider, { children: createElement(ReadyCheckpoint, { open() {}, cancel() {}, retry() {}, ...(state.kind === "ready" ? { state } : {}) }) }));
+      expect(checkpointPage.window.document.body.textContent ?? "").toContain("Try again");
+    } finally {
+      await checkpointPage.close();
+    }
     expect(run.apps()).toBe(1);
     run.retrySuccess();
     run.current().onRetry();

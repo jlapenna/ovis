@@ -1,16 +1,18 @@
 import { MIN_SERVER_VERSION, MuxProtocolError } from "../../../../../packages/mux/relay-mux.ts";
+import { withServer } from "../../../../../packages/mux/relay-channel.ts";
 import type { UpdateStatus } from "../../../../../packages/protocol/update.ts";
 import { fetchUpdateStatus, requestUpdate } from "../api.ts";
-import { appShell, type AppShell } from "../appShell.ts";
-import { requestFreshShell } from "../shellMode.ts";
-import { setTransport } from "../transport.ts";
-import { relaySkew, reloadOnce } from "./skew.ts";
-import type { ReloadMemory } from "./skew.ts";
-import type { Attempt, PcUpdate, RelayShellState } from "./shellState.ts";
-import type { RelayTransport } from "./transport.ts";
-import { indexedDeviceStore, observedVersionOf, type ObservedVersion, type RelayDeviceStore, type SavedDevice } from "./device.ts";
+import { appShell, type AppShell } from "../../../../../next/bridge/lib/appShell.ts";
+import { setReady } from "../../../../../next/bridge/lib/nextShell.ts";
+import { requestFreshShell } from "../../../../../next/bridge/lib/shellMode.ts";
+import { setTransport } from "../../../../../next/bridge/lib/transport.ts";
+import { relaySkew, reloadOnce } from "../../../../../next/bridge/lib/relay/skew.ts";
+import type { ReloadMemory } from "../../../../../next/bridge/lib/relay/skew.ts";
+import type { Attempt, PcUpdate, RelayShellState } from "../../../../../next/bridge/lib/relay/shellState.ts";
+import type { RelayTransport } from "../../../../../next/bridge/lib/relay/transport.ts";
+import { indexedDeviceStore, observedVersionOf, type ObservedVersion, type RelayDeviceStore, type SavedDevice } from "../../../../../next/bridge/lib/relay/device.ts";
 
-export type { ObservedVersion } from "./device.ts";
+export type { ObservedVersion } from "../../../../../next/bridge/lib/relay/device.ts";
 
 const UPDATE_MS = 15 * 60_000;
 const UPDATE_POLL_MS = 1000;
@@ -99,6 +101,7 @@ export async function loadObservedVersions(store: RelayDeviceStore = indexedDevi
 
 export async function forgetSavedPc(serverId: string, store: RelayDeviceStore = indexedDeviceStore): Promise<void> {
   await store.remove(serverId);
+  setReady(serverId);
   const versions = new Map(observed);
   versions.delete(serverId);
   observed = versions;
@@ -122,7 +125,7 @@ export function createUpdateFlow(shellVersion: string, view: {
     const skew = relaySkew({ server, shellVersion, bundled: app !== null });
     if (skew === "protocol-mismatch") {
       opened.close();
-      await failed(new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${server.relayProtocol}`), attempt);
+      await failed(withServer(new MuxProtocolError("unsupported_version", `The PC speaks relay protocol ${server.relayProtocol}`), server), attempt);
       return;
     }
     const version = { version: server.version, outdated: skew === "pc-outdated" };

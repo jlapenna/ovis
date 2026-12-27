@@ -1,5 +1,5 @@
 import { useLinkPcs, useMachineRow, usePagePcDemand, usePagePcs } from "./PagePcs.tsx";
-import { nameTails, tailedName } from "../lib/pcNames.ts";
+import { nameTails, tailedName } from "../../../../next/bridge/lib/pcNames.ts";
 import { pcWordText } from "./relayPcState.tsx";
 import { useRef, useState } from "react";
 import { ArrowLeftRight, ChevronDown, Monitor, Plus, RefreshCw } from "lucide-react";
@@ -7,8 +7,8 @@ import type { Machine } from "../../../../packages/protocol/machines.ts";
 import type { LogoutWarning } from "../../../../packages/protocol/protocol.ts";
 import { useT } from "../lib/i18n.ts";
 import { lastViewedPane } from "../lib/lastViewedPane.ts";
-import { inNativeApp } from "../lib/nativeApp.ts";
-import { serverScopePath, shellMode } from "../lib/shellMode.ts";
+import { inNativeApp } from "../../../../next/bridge/lib/nativeApp.ts";
+import { serverScopePath, shellMode } from "../../../../next/bridge/lib/shellMode.ts";
 import { SHEET_QUERY } from "../lib/sheets.ts";
 import { useMediaQuery } from "../lib/useMediaQuery.ts";
 import { addPcExit, openAddPc } from "./MachineSidebar.tsx";
@@ -82,7 +82,7 @@ export function HeaderPcSwitch({ name, className, machines, listed = machines, s
         type="button"
         className={cn(
           className,
-          "pc-switch inline-flex items-center gap-[var(--space-1)] min-w-0 max-w-full p-0 border-0 bg-transparent text-inherit cursor-pointer focus-visible:rounded-sm focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]",
+          "pc-switch inline-flex items-center gap-[var(--space-1)] min-w-0 max-w-full py-0 px-[var(--space-1-5)] -mx-[var(--space-1-5)] border-0 rounded-sm bg-transparent text-inherit cursor-pointer transition-[background-color] duration-[var(--dur-fast)] ease-out motion-reduce:transition-none hover-fine:hover:bg-[var(--tab-hover-bg)] focus-visible:rounded-sm focus-visible:[outline:var(--ring)] focus-visible:outline-offset-[var(--ring-offset)]",
         )}
         aria-haspopup={sheet ? "dialog" : "menu"}
         aria-expanded={open}

@@ -1,16 +1,20 @@
-import { type Dispatch, type DragEvent, type RefObject, type SetStateAction, useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { type Dispatch, type DragEvent, type RefObject, type SetStateAction, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import type { HerdrPane, HerdrWorkspace, PaneDirection } from "../../../../packages/protocol/protocol.ts";
-import { paneStorageId, type HerdrIdentity, type Machine } from "../../../../packages/protocol/machines.ts";
+import { LOCAL_MACHINE, paneStorageId, type HerdrIdentity, type Machine } from "../../../../packages/protocol/machines.ts";
 import { fetchSession } from "./api.ts";
 import type { HealthInfo } from "@ovis/sdk/host";
 import { activateSlot as activatedSlot, besideSide, MAX_SPLIT_SLOTS, closeSlots, dockPane, draggedPane, dropZone, pickInSlot, PANE_DRAG_TYPE, replaceSlotPane, resizeSplit, sameTarget, sideZone, slotRects, slotsOf, splitDividers, storedSplit, storeSplit, withoutSlots, zoneRect, type DropZone, type SplitChange, type SplitRect, type SplitSide, type SplitSlot, type SplitState, type SplitTarget } from "./split.ts";
 import { paneDrag, type PaneDrag } from "./paneDrag.ts";
-import { noteAfterSelection, type LinkNote } from "./deepLink.ts";
+import { noteAfterSelection, type LinkNote } from "../../../../next/bridge/lib/deepLink.ts";
 import { otherPcServer } from "./relay/otherPcs.ts";
-import { serverIdOfPath, shellMode } from "./shellMode.ts";
+import { serverIdOfPath, shellMode } from "../../../../next/bridge/lib/shellMode.ts";
 import { startPaneTiming } from "./deviceTimings.ts";
+import { tally, usageCounters, useShownCount } from "./usageCounters.ts";
 
 const SELECTION_KEY = "ovis:selection";
+const EMPTY_OTHERS = new Map<SplitSlot, SlotView>();
+const EMPTY_DIVIDERS: ReturnType<typeof splitDividers> = [];
+const FULL_SLOT_RECTS: readonly SplitRect[] = [{ x: 0, y: 0, w: 1, h: 1 }];
 /** `page`: the PC whose page of the hosted app kept it, which every PC's page shares */
 type StoredSelection = { machine_id?: string; pane_id?: string | null; page?: string };
 
@@ -52,6 +56,9 @@ export function storeSelection(machineId: string, paneId: string | null): void {
     try { window[storage].setItem(SELECTION_KEY, JSON.stringify({ machine_id: machineId, pane_id: paneId, ...(page === null ? {} : { page }) })); } catch {}
   }
 }
+
+/** Whether a pane of this PC is one of those beside each other, the one in use (`active`, which `split` does not name) or another: only then it is counted here. */
+const withOwn = (split: SplitState | null, active: string): boolean => split !== null && [active, ...Object.values(split.panes).map(({ machineId }) => machineId)].includes(LOCAL_MACHINE);
 
 export function useSplitRecheck() {
   const otherRecheck = useRef(false);
@@ -124,7 +131,7 @@ export interface SlotView {
   attach: boolean;
 }
 
-export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, selectedPane, selectedMachineId, splitShownRef, health, machineRosterLoaded, endSplit, otherRecheck, otherRosterTick, setSplit, soloSlot, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setOutputStopped, setHeaderNote, splitRef, selectPane, paneAreaRef, gridDrop, gridDropRef, clearDropPreview, tabDrag, showGridDrop, hideDropTarget, setPaneDragging, movingPanes, draggedPaneRef, markSwap, markMove, swapPanes, movePanes, arrangeRefused, followPaneMove }: {
+export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, selectedPane, selectedMachineId, splitShownRef, health, machineRosterLoaded, endSplit, otherRecheck, otherRosterTick, setSplit, placeSplit, soloSlot, setConnected, setConnectedBefore, setSelectedMachineId, setSelectedPaneId, setAutoSelected, setOutputStopped, setHeaderNote, splitRef, selectPane, paneAreaRef, gridDrop, gridDropRef, clearDropPreview, tabDrag, showGridDrop, hideDropTarget, setPaneDragging, movingPanes, draggedPaneRef, markSwap, markMove, swapPanes, movePanes, arrangeRefused, followPaneMove }: {
   machines: Machine[];
   split: SplitState | null;
   wideScreen: boolean;
@@ -138,6 +145,8 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
   otherRecheck: RefObject<boolean>;
   otherRosterTick: number;
   setSplit: (next: SplitState | null) => void;
+  /** a change the person made, with the pane it selects. `docked`: they put a pane into the view (lib/useCollieBeside.ts) */
+  placeSplit: (change: SplitChange, docked: boolean) => void;
   soloSlot: SplitSlot;
   setConnected: Dispatch<SetStateAction<boolean>>;
   setConnectedBefore: Dispatch<SetStateAction<boolean>>;
@@ -169,33 +178,46 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
 }) {
   const splitOn = split !== null && wideScreen && selectedPaneId !== null;
   splitShownRef.current = splitOn;
+  useShownCount("beside", splitOn && withOwn(split, selectedMachineId), LOCAL_MACHINE);
   const current: SplitTarget | null = selectedPaneId === null ? null : { machineId: selectedMachineId, paneId: selectedPaneId };
-  const others = new Map<SplitSlot, SlotView>();
-  for (const [slot, target] of Object.entries(split?.panes ?? {})) {
-    const machine = machines.find((m) => m.id === target.machineId);
-    const pane = machine?.snapshot?.panes.find((item) => item.pane_id === target.paneId) ?? null;
-    const workspace = pane ? machine?.snapshot?.workspaces.find((item) => item.workspace_id === pane.workspace_id) ?? null : null;
-    const herdr = target.machineId === "local" ? health?.herdr : machine?.herdr;
-    others.set(slot, { target, machine, pane, workspace, herdr, attach: herdr?.terminal_attach !== false || herdr?.terminal_mirror === true });
-  }
-  const shownSlots: SplitSlot[] = splitOn ? [...slotsOf(split.root)].sort() : [split ? split.active : soloSlot];
-  const rects: Map<SplitSlot, SplitRect> | null = splitOn ? slotRects(split.root) : null;
-  const tabOf = (slot: SplitSlot): string | null => {
-    if (split && slot === split.active) return selectedPane ? `${selectedMachineId}\n${selectedPane.tab_id}` : null;
-    const view = others.get(slot);
-    return view?.pane ? `${view.target.machineId}\n${view.pane.tab_id}` : null;
-  };
-  const leaders = new Map<string, SplitSlot>();
-  if (splitOn) {
+  const others = useMemo(() => {
+    if (!split) return EMPTY_OTHERS;
+    const map = new Map<SplitSlot, SlotView>();
+    for (const [slot, target] of Object.entries(split.panes)) {
+      const machine = machines.find((m) => m.id === target.machineId);
+      const pane = machine?.snapshot?.panes.find((item) => item.pane_id === target.paneId) ?? null;
+      const workspace = pane ? machine?.snapshot?.workspaces.find((item) => item.workspace_id === pane.workspace_id) ?? null : null;
+      const herdr = target.machineId === "local" ? health?.herdr : machine?.herdr;
+      map.set(slot, { target, machine, pane, workspace, herdr, attach: herdr?.terminal_attach !== false || herdr?.terminal_mirror === true });
+    }
+    return map;
+  }, [split, machines, health?.herdr]);
+  const singleSlot = split ? split.active : soloSlot;
+  const shownSlots: SplitSlot[] = useMemo(
+    () => (splitOn ? [...slotsOf(split.root)].sort() : [singleSlot]),
+    [splitOn, split, singleSlot],
+  );
+  const rects: Map<SplitSlot, SplitRect> | null = useMemo(
+    () => (splitOn ? slotRects(split.root) : null),
+    [splitOn, split],
+  );
+  const follows = useMemo(() => {
+    if (!splitOn) return (_slot: SplitSlot): boolean => false;
+    const tabOf = (slot: SplitSlot): string | null => {
+      if (slot === split.active) return selectedPane ? `${selectedMachineId}\n${selectedPane.tab_id}` : null;
+      const view = others.get(slot);
+      return view?.pane ? `${view.target.machineId}\n${view.pane.tab_id}` : null;
+    };
+    const leaders = new Map<string, SplitSlot>();
     for (const slot of [split.active, ...slotsOf(split.root)]) {
       const tab = tabOf(slot);
       if (tab !== null && !leaders.has(tab)) leaders.set(tab, slot);
     }
-  }
-  const follows = (slot: SplitSlot): boolean => {
-    const tab = splitOn ? tabOf(slot) : null;
-    return tab !== null && leaders.get(tab) !== slot;
-  };
+    return (slot: SplitSlot): boolean => {
+      const tab = tabOf(slot);
+      return tab !== null && leaders.get(tab) !== slot;
+    };
+  }, [splitOn, split, selectedMachineId, selectedPane, others]);
 
   // a slot's pane closed: another pane of its tab takes its place, else the slot closes. An offline
   // PC's cached roster cannot say so, as for the selection itself
@@ -257,12 +279,13 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     return () => { cancelled = true; };
   }, [split, machineRosterLoaded, machines, otherRosterTick, applyLayout, setSplit]);
 
-  const applySplit = (change: SplitChange, keepFocus = false): void => {
+  const applySplit = (change: SplitChange, keepFocus = false, docked = false): void => {
     const was = splitOn ? split : null;
     const after = change.split ? change.split.active : change.solo;
     const before = was ? (was.active === after ? current : was.panes[after] ?? null) : after === soloSlot ? current : null;
     if (before === null || before.machineId !== change.select.machineId) { setConnected(false); setConnectedBefore(false); }
-    applyLayout(change);
+    placeSplit(change, docked);
+    if (docked && withOwn(change.split, change.select.machineId)) tally(() => usageCounters.count("beside_open"));
     setSelectedMachineId(change.select.machineId); setSelectedPaneId(change.select.paneId); setAutoSelected(keepFocus); setOutputStopped(false);
     // a layout change that keeps the pane shown keeps its note
     if (current === null || current.machineId !== change.select.machineId || current.paneId !== change.select.paneId) setHeaderNote(noteAfterSelection);
@@ -303,7 +326,7 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     const room = !splitOn || slotsOf(split.root).length < MAX_SPLIT_SLOTS;
     const zone = room ? { slot: splitOn ? split.active : soloSlot, edge: side } : sideZone(splitOn ? split : null, soloSlot, side);
     const change = zone ? dockPane(splitOn ? split : null, current, dragged, zone, soloSlot) : null;
-    if (change) applySplit(change);
+    if (change) applySplit(change, false, true);
   };
   const zoneAt = (x: number, y: number): DropZone | null => {
     const box = paneAreaRef.current?.getBoundingClientRect();
@@ -316,7 +339,7 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     clearDropPreview();
     if (zone === null || !wideScreen || current === null) return;
     const change = dockPane(splitOn ? split : null, current, dragged, zone, soloSlot);
-    if (change) applySplit(change);
+    if (change) applySplit(change, false, true);
   };
   const dockAtRef = useRef(dockAt); dockAtRef.current = dockAt;
   useEffect(() => {
@@ -330,18 +353,18 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
     const point = tabDrag.point;
     if (point && !tabDrag.workspaceTarget) showZoneAtRef.current(point.x, point.y); else hideDropTarget();
   }, [tabDrag, splitDragOn, hideDropTarget]);
-  const dividers = splitOn ? splitDividers(split.root) : [];
+  const dividers = useMemo(() => (splitOn ? splitDividers(split.root) : EMPTY_DIVIDERS), [splitOn, split]);
   const resizeDivider = useCallback((path: string, ratio: number): void => {
     const open = splitRef.current;
     if (!open) return;
     const next = resizeSplit(open, path, ratio);
     if (next !== open) setSplit(next);
   }, [setSplit]);
-  const gridPreview = {
+  const gridPreview = useMemo(() => ({
     zone: gridDrop,
-    slots: rects ? [...rects.values()] : [{ x: 0, y: 0, w: 1, h: 1 }],
+    slots: rects ? [...rects.values()] : [...FULL_SLOT_RECTS],
     target: gridDrop ? zoneRect(gridDrop, splitOn ? split : null, soloSlot) : null,
-  };
+  }), [gridDrop, rects, splitOn, split, soloSlot]);
   // dragenter too: a drop hit-tests once more, and when the node under the pointer was replaced since
   // the last dragover (xterm redraws its rows, a transcript renders again) the new node gets a
   // dragenter instead. Chromium refuses a drop whose last drag event nobody accepted.
@@ -430,5 +453,21 @@ export function useSplitLayout({ machines, split, wideScreen, selectedPaneId, se
       window.removeEventListener("keydown", cancel, true);
     };
   }, [splitDragOn, clearDropPreview, hideDropTarget]);
-  return { splitOn, others, shownSlots, rects, follows, activateSlot, activateSlotOf, closeSlot, selectInSlot, dockSide, splitDragOn, paneDragOver, paneDragLeave, paneDrop, dividers, resizeDivider, gridPreview };
+  const stableRef = useRef({ activateSlot, activateSlotOf, closeSlot, selectInSlot, dockSide, paneDragOver, paneDragLeave, paneDrop });
+  stableRef.current = { activateSlot, activateSlotOf, closeSlot, selectInSlot, dockSide, paneDragOver, paneDragLeave, paneDrop };
+  const stableActivateSlot = useCallback((slot: SplitSlot, keepFocus?: boolean) => stableRef.current.activateSlot(slot, keepFocus), []);
+  const stableActivateSlotOf = useCallback((target: SplitTarget) => stableRef.current.activateSlotOf(target), []);
+  const stableCloseSlot = useCallback((slot: SplitSlot) => stableRef.current.closeSlot(slot), []);
+  const stableSelectInSlot = useCallback((slot: SplitSlot, machineId: string, paneId: string, focusInput?: boolean) => stableRef.current.selectInSlot(slot, machineId, paneId, focusInput), []);
+  const stableDockSide = useCallback((dragged: SplitTarget, side: SplitSide) => stableRef.current.dockSide(dragged, side), []);
+  const stablePaneDragOver = useCallback((event: DragEvent<HTMLDivElement>) => stableRef.current.paneDragOver(event), []);
+  const stablePaneDragLeave = useCallback((event: DragEvent<HTMLDivElement>) => stableRef.current.paneDragLeave(event), []);
+  const stablePaneDrop = useCallback((event: DragEvent<HTMLDivElement>) => stableRef.current.paneDrop(event), []);
+  return {
+    splitOn, others, shownSlots, rects, follows,
+    activateSlot: stableActivateSlot, activateSlotOf: stableActivateSlotOf, closeSlot: stableCloseSlot,
+    selectInSlot: stableSelectInSlot, dockSide: stableDockSide, splitDragOn,
+    paneDragOver: stablePaneDragOver, paneDragLeave: stablePaneDragLeave, paneDrop: stablePaneDrop,
+    dividers, resizeDivider, gridPreview,
+  };
 }

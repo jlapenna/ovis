@@ -2,7 +2,7 @@ import { expect, it } from "bun:test";
 import { deriveServerId } from "../../../../packages/crypto/relay-server-proof.ts";
 import { exportPublicKey, generateKeyPair } from "../../../../packages/mux/relay-e2ee.ts";
 import { openPage } from "../lib/page.fixture.ts";
-import type { PcStatus } from "../lib/relay/pcStatus.ts";
+import type { PcStatus } from "../../../../next/bridge/lib/relay/pcStatus.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { RelayShell } from "./RelayShell.tsx";
 import { ShellPcs } from "./ShellPcs.tsx";
@@ -18,8 +18,7 @@ it("the accountless saved-PC list and the sidebar both keep the last answer duri
   const page = openPage("https://app.ovis.sh/");
   try {
     await page.render(<SettingsProvider><RelayShell state={{ kind: "list", devices: [device] }} scoped={false} iosTab={false} pcStatus={status}
-      onPair={noop} onRetry={noop} onCancel={noop} onBack={noop} onForget={noop} onUpdate={noop} onMatch={noop}
-      onCodeStart={noop} onCodeSubmit={noop} onCodeMatch={noop} /></SettingsProvider>);
+      onPair={noop} onRetry={noop} onCancel={noop} onBack={noop} onForget={noop} onUpdate={noop} /></SettingsProvider>);
     const glyph = `a[href="/s/${server_id}/"] .status-dot`;
     const saved = page.one(glyph).getAttribute("data-state");
     await page.render(<SettingsProvider><ShellPcs pcs={[{ server_id, name: device.name }]} status={status} accountOff={new Set()} recheck={noop} /></SettingsProvider>);

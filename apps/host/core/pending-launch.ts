@@ -1,7 +1,9 @@
 import { HerdrError, type ProcessInfo } from "../herdr/client.ts";
 import { samePendingIdentity, type PendingIdentity } from "../panes/pending-input.ts";
-import { TARGET_CHANGED } from "./pending-dispatch.ts";
+import type { ClaudeStart } from "./claude-start.ts";
+import { TARGET_CHANGED, targetChanged as targetChangedBy } from "./pending-dispatch.ts";
 import type { PendingItem } from "./pending.ts";
+import { hasVerifiedOmoPin, omoRequiresLivePin } from "./omo-target.ts";
 import { piSnapshotHolds } from "./pi-target.ts";
 
 export const LAUNCH_GONE = { code: "first_message_launch_ended", message: "The agent started for this message has ended; review the message before sending it" };
@@ -14,7 +16,7 @@ type Read = { identity: PendingIdentity; shellPid: number | null; processes: Pro
  * teaches the message, and when one holds it. Every snapshot is a read of herdr's report too, kept on the message's Pi pin
  * before anything else is decided from it (currentIdentity's `pinned`, pi-target.ts).
  */
-export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn, holdFor, processName, currentIdentity, runsOtherProgram, omoRequiresLivePin, hasVerifiedOmoPin }: {
+export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn, holdFor, processName, currentIdentity, runsOtherProgram, claudeStart }: {
   launchBound: WeakSet<PendingItem>;
   launchedNames: WeakMap<PendingItem, string>;
   launchBoundIn: (paneId: string) => PendingItem[];
@@ -22,9 +24,11 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
   processName: (processes: ProcessInfo | undefined, pid: number | null | undefined) => string | undefined;
   currentIdentity: (paneId: string, bound: number | null, kind: string | null, pinned?: PendingIdentity) => Promise<Read>;
   runsOtherProgram: (entry: Entry, agent: string | null) => boolean;
-  omoRequiresLivePin: (agent: string | null | undefined) => boolean;
-  hasVerifiedOmoPin: (identity: PendingIdentity) => boolean;
+  claudeStart: Pick<ClaudeStart, "unbound" | "unnamed" | "bind">;
 }) {
+  /** As samePendingIdentity, where a conversation the message is not bound to yet is no other one. */
+  const sameTarget = (item: PendingItem, identity: PendingIdentity): boolean => samePendingIdentity(item.identity,
+    claudeStart.unbound(item) ? { ...identity, session: null, claudeSelection: undefined, claudeSession: undefined } : identity);
   const read = (item: PendingItem, paneId = item.paneId): Promise<Read> =>
     currentIdentity(paneId, item.identity.processPid ?? null, item.identity.agent === "pi" ? "pi" : null, item.identity);
   /**
@@ -35,12 +39,14 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
   function learn(item: PendingItem, identity: PendingIdentity, shellPid: number | null, processes: ProcessInfo | undefined, held: { pid: number } | null = null): boolean {
     // judged before anything is learned from it: a session it names is never kept when it holds the message
     if (launchReportLost(item, identity)) return true;
-    if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !samePendingIdentity(item.identity, identity)) return false;
+    if (identity.terminalId !== item.identity.terminalId || identity.agent !== item.identity.agent || !sameTarget(item, identity)) return false;
     item.identity.session ??= identity.session;
     if (item.identity.codexSelection === undefined) item.identity.codexSelection = identity.codexSelection;
     item.identity.agySelection ??= identity.agySelection;
-    if (identity.processPid !== shellPid) {
-      const foreground = (processes?.foreground_processes ?? []).filter((entry) => entry.pid !== shellPid);
+    // an exec keeps the shell's pid: a conversation Claude itself recorded under it says that Claude is there, not the shell
+    const claudePid = identity.claudeSelection === undefined ? null : identity.processPid;
+    if (identity.processPid !== shellPid || claudePid != null) {
+      const foreground = (processes?.foreground_processes ?? []).filter((entry) => entry.pid !== shellPid || entry.pid === claudePid);
       const entry = foreground.find((candidate) => candidate.pid === identity.processPid);
       if (identity.processPid == null || held?.pid === identity.processPid
         || (entry !== undefined && (foreground.length === 1 || !runsOtherProgram(entry, item.identity.agent)))) {
@@ -77,7 +83,7 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
       else if (launchReportLost(item, identity)) continue;
       else if (targetChanged(item, identity)) holdFor(item, TARGET_CHANGED);
       // nothing is learned from a read that could not tell the process's start
-      else if (!birthUnread(item, identity)) learn(item, identity, shellPid, processes, held);
+      else if (!birthUnread(item, identity) && !learn(item, identity, shellPid, processes, held)) await claudeStart.bind(item, identity, processes);
     }
   }
   async function bindLaunched(item: PendingItem): Promise<"bound" | "wait" | "ended"> {
@@ -86,13 +92,16 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
     if (launchGone(item, identity, shellPid, processes)) return "ended";
     // A mismatch here must end the attempt, not just prevent learn() from overwriting the original.
     if (item.identity.agySelection !== undefined && item.identity.agySelection !== identity.agySelection) {
-      throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+      throw targetChangedBy("launch-agy-selection-changed");
     }
-    if (learn(item, identity, shellPid, processes, held)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+    if (learn(item, identity, shellPid, processes, held)) throw targetChangedBy("launch-identity-learned");
     if (identity.terminalId === item.identity.terminalId && identity.agent === null) return "wait";
-    // another Pi target is no binding: the send would otherwise go on with what an earlier read learned (a cold Claude
-    // first message still differs here until Send now adopts its selection)
-    if (item.identity.agent === "pi" && targetChanged(item, identity)) throw new HerdrError(TARGET_CHANGED.code, TARGET_CHANGED.message);
+    if (claudeStart.unbound(item) && !targetChanged(item, identity)) {
+      await claudeStart.bind(item, identity, processes);
+      if (claudeStart.unnamed(item)) return "wait";
+    }
+    // another Pi target is no binding: the send would otherwise go on with what an earlier read learned
+    if (item.identity.agent === "pi" && targetChanged(item, identity)) throw targetChangedBy("launch-pi-target-changed");
     return "bound";
   }
   function launchReportLost(item: PendingItem, identity: PendingIdentity): boolean {
@@ -108,7 +117,7 @@ export function createLaunchBinding({ launchBound, launchedNames, launchBoundIn,
    */
   function targetChanged(item: PendingItem, identity: PendingIdentity): boolean {
     const seen = birthUnread(item, identity) ? { ...identity, processBirth: item.identity.processBirth } : identity;
-    return seen.terminalId !== item.identity.terminalId || (seen.agent !== null && !samePendingIdentity(item.identity, seen));
+    return seen.terminalId !== item.identity.terminalId || (seen.agent !== null && !sameTarget(item, seen));
   }
   /**
    * Whether the agent launched for a first message came up and left: the process learned for it is no longer

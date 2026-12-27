@@ -2,10 +2,10 @@ import { useContext, useRef } from "react";
 import { BellRing } from "lucide-react";
 import { ApiError } from "@ovis/sdk/host";
 import { useT } from "../lib/i18n.ts";
-import { inNativeApp } from "../lib/nativeApp.ts";
-import { notificationState } from "../lib/notifications.ts";
-import { pushSupported, testDevicePush } from "../lib/push.ts";
-import { repairFailed, runPushAction, usePushHealth, type PushActionOutcome, type PushActionResult } from "../lib/pushHealth.ts";
+import { inNativeApp } from "../../../../next/bridge/lib/nativeApp.ts";
+import { notificationState } from "../../../../next/bridge/lib/notifications.ts";
+import { pushSupported, testDevicePush } from "../../../../next/bridge/lib/push.ts";
+import { repairFailed, runPushAction, usePushHealth, type PushActionOutcome, type PushActionResult } from "../../../../next/bridge/lib/pushHealth.ts";
 import { repairOutcome } from "../lib/useNotifications.ts";
 import { useSettings } from "../lib/settings.ts";
 import { repairFailureText } from "./PushHealthNotice.tsx";
@@ -19,7 +19,9 @@ export function PushTestControls({ onEnable }: { onEnable: () => Promise<PushAct
   wanted.current = settings.alertsOn;
   const supported = pushSupported();
   const denied = notificationState() === "denied";
-  const enable = !settings.alertsOn || health.repair || repairFailed(result) || result === "missing" || result === "gone" || result === "permission";
+  // never asked for permission: nothing is pushed here yet, whatever the switch says
+  const unasked = settings.alertsOn && supported && notificationState() === "default";
+  const enable = !settings.alertsOn || unasked || health.repair || repairFailed(result) || result === "missing" || result === "gone" || result === "permission";
 
   const send = (repair: boolean) => runPushAction(repair ? "repair" : "test", async (): Promise<PushActionOutcome> => {
     let endpoint: string | undefined;
@@ -47,7 +49,8 @@ export function PushTestControls({ onEnable }: { onEnable: () => Promise<PushAct
     : health.problem === "key-mismatch" ? t("This device's push subscription was made for another server key. Turn alerts on again to make a new one.")
     : health.problem === "rejected" ? t("The push service refused the last alert to this device. Send a test to check whether it still does.")
     : health.transient !== null ? t("The last alert did not reach this device; the next one is tried as usual. Send a test to check.")
-    : !settings.alertsOn ? t("Alerts off") : null);
+    : !settings.alertsOn ? t("Alerts off")
+    : unasked ? t("Off on this device") : null);
 
   const words = useContext(SettingsQuery);
   const label = t("Test notification");
@@ -61,7 +64,7 @@ export function PushTestControls({ onEnable }: { onEnable: () => Promise<PushAct
         <button type="button" className="btn" disabled={busy !== null || !settings.alertsOn || !supported || denied || result === "read-only"} onClick={() => void send(false)}>{busy === "test" ? t("Sending…") : t("Send test")}</button>
       </SettingsRow>
       {enable && supported && !denied && <div className="settings-actions">
-        <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => void send(true)}>{busy === "repair" ? t("Turning alerts on…") : t("Turn alerts on again")}</button>
+        <button type="button" className="btn btn-primary" disabled={busy !== null} onClick={() => void send(true)}>{busy === "repair" ? t("Turning alerts on…") : unasked ? t("Turn on alerts") : t("Turn alerts on again")}</button>
       </div>}
     </div>
   );
