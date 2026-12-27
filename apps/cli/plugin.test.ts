@@ -835,6 +835,20 @@ describe("starts at the same moment", () => {
   };
   const freePortNumber = async () => String(quietPort());
 
+  it("take a recorded server for the one of a URL on its port, a scheme's own port included, and on no other", () => {
+    const { server } = recordedSleeper(() => null);
+    try {
+      const reading = readProcessBirth(server.pid!);
+      const proved = (port: number, url: string) => {
+        writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid: server.pid, birth: reading.state === "identified" ? reading.birth : null, port }));
+        const script = `import { settleRequestedStateDir } from ${JSON.stringify(join(import.meta.dir, "plugin-context.ts"))}; import { provedServerAt } from ${JSON.stringify(join(import.meta.dir, "plugin-record.ts"))}; settleRequestedStateDir(${JSON.stringify(join(scratch, "state"))}); console.log(provedServerAt(${JSON.stringify(url)}));`;
+        return Bun.spawnSync([process.execPath, "-e", script]).stdout.toString().trim();
+      };
+      expect([proved(80, "http://127.0.0.1:80"), proved(443, "https://127.0.0.1"), proved(7317, "http://127.0.0.1:7317")]).toEqual(["true", "true", "true"]);
+      expect([proved(7317, "http://127.0.0.1:80"), proved(80, "http://127.0.0.1:7317"), proved(80, "http://example.com")]).toEqual(["false", "false", "false"]);
+    } finally { process.kill(-server.pid!, "SIGKILL"); }
+  });
+
   it("leave a server an earlier start left running alone when it does not answer and its port is free", async () => {
     const { server, root } = recordedSleeper((pid) => { const reading = readProcessBirth(pid); return reading.state === "identified" ? reading.birth : null; });
     try {

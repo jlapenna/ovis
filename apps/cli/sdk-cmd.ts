@@ -135,7 +135,8 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   }));
   let verified = false;
   let asking: Promise<boolean> | null = null;
-  const proved = () => !ownToken || deps.ownToken?.provedAt(connection.url) === true;
+  // a record that a stop removes as it is read proves nothing, and is asked for again
+  const proved = () => { try { return !ownToken || deps.ownToken?.provedAt(connection.url) === true; } catch { return false; } };
   const ask = (): Promise<boolean> => {
     if (asking !== null) return asking;
     const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {

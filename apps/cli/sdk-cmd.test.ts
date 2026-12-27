@@ -159,6 +159,16 @@ describe("ovis sdk CLI", () => {
       await expect(client.workspaces.list()).rejects.toMatchObject({ code: "host_unverified" });
       expect(sent.splice(0)).toEqual([null]);
       await client.close();
+      // a stop removes the record as it is read: no proof then, and asked for again by the next request
+      let gone = true;
+      const again = await commandClient({}, { env: {}, ownHost: async () => server.url.origin,
+        ownToken: { value: () => "SETTINGS", provedAt: () => { if (gone) throw new Error("ENOENT: server.pid"); return true; } } });
+      await expect(again.workspaces.list()).rejects.toMatchObject({ code: "host_unverified" });
+      gone = false;
+      sent.length = 0;
+      await again.workspaces.list();
+      expect(sent).toEqual([null, "Bearer SETTINGS"]);
+      await again.close();
     } finally { await server.stop(true); }
   });
 

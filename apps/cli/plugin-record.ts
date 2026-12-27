@@ -70,9 +70,9 @@ export function provedServerAt(url: string): boolean {
   const pid = recordedPid();
   if (pid === null || liveProcess(pid) === false || !provenServer(pid)) return false;
   try {
-    const { hostname, port } = new URL(url);
+    const { hostname, port, protocol } = new URL(url);
     if (hostname !== "[::1]" && hostname !== "localhost" && !/^127\.\d+\.\d+\.\d+$/.test(hostname)) return false;
-    return (JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { port?: unknown }).port === Number(port);
+    return (JSON.parse(readFileSync(OWNER_FILE, "utf8")) as { port?: unknown }).port === Number(port || (protocol === "https:" ? 443 : 80));
   } catch { return false; }
 }
 
