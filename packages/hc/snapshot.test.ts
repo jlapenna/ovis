@@ -536,6 +536,24 @@ describe("buildSnapshot, what herdr-core reports beyond placement", () => {
       ["t5", undefined, undefined, undefined],
     ]);
   });
+
+  it("prefers an OSC 7501 status title for pane and agent title while keeping the raw terminal title", () => {
+    const snapshot = buildSnapshot([
+      terminal("t1", { title: "", status: { app: "antigravity", state: "working", title: "Fix agy tab names" } }),
+      terminal("t2", { title: "⚑ 1 needs you · Add EGM support", status: { app: "antigravity", state: "blocked", kind: "question", title: "Add EGM support" } }),
+      terminal("t3", { title: "Fallback title", status: { app: "antigravity", state: "idle", title: "   " } }),
+    ], null, "0.1.23");
+    expect(snapshot.panes.map((p) => [p.pane_id, p.title, p.terminal_title])).toEqual([
+      ["t1", "Fix agy tab names", ""],
+      ["t2", "Add EGM support", "⚑ 1 needs you · Add EGM support"],
+      ["t3", "Fallback title", "Fallback title"],
+    ]);
+    expect(snapshot.agents.map((a) => [a.pane_id, a.title, a.terminal_title])).toEqual([
+      ["t1", "Fix agy tab names", ""],
+      ["t2", "Add EGM support", "⚑ 1 needs you · Add EGM support"],
+      ["t3", "Fallback title", "Fallback title"],
+    ]);
+  });
 });
 
 // herdr-core 74d904e (status.rs `active`): a terminal with no root report is blocked while a child record is, as a

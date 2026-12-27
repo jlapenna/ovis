@@ -25,14 +25,17 @@ export function codexThreadTitle(title: string): string {
 export const SHELL_PREFIX = /^[^:@\s]+@[^:@\s]+:/;
 /** Herdr's agent glyph and spinner are already represented by the row mark and badge. */
 export const AGENT_CHROME = /^π\s*[^\p{L}\p{N}\s]?\s*/u;
+/** Antigravity's terminal-title attention prefix ("⚑ 1 needs you · <topic>", or bare "⚑ 1 needs you"). */
+export const AGY_NEEDS_YOU_PREFIX = /^⚑\s+\d+\s+needs?\s+you(?:\s*·\s*|$)/u;
 
 /**
  * A pane's live title without what is drawn beside it: a shell's `user@host:`, an agent's glyph and
- * spinner, and the folder Codex adds after its thread.
+ * spinner, Antigravity's attention prefix, and the folder Codex adds after its thread.
  */
 export function stripPaneChrome(title: string, agent: string | null | undefined, whole = false): string {
   const shellStripped = title.replace(SHELL_PREFIX, "");
   if (!agent) return shellStripped;
   const marked = shellStripped.replace(AGENT_CHROME, "");
+  if (agent === "agy") return marked.replace(AGY_NEEDS_YOU_PREFIX, "");
   return agent === "codex" && !whole ? codexThreadTitle(marked) : marked;
 }

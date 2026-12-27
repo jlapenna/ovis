@@ -64,6 +64,9 @@ describe("tab names", () => {
       expect(autoTabLabel(tab, [thread], "local", labels)).toBe("Fix login footer overlap");
       expect(autoTabLabel(tab, [thread], "local", { "w1:p2|term_b": "@/work/app/paste-42.png" })).toBe("Fix login footer overlap");
       expect(autoTabLabel(tab, [pane({ agent: "claude", terminal_title_stripped: "\u2733 Review the parser" })], "local", labels)).toBe("Review the parser");
+      expect(autoTabLabel(tab, [pane({ agent: "agy", title: "Fix agy tab names", terminal_title: "Fix agy tab names" })], "local", labels)).toBe("Fix agy tab names");
+      expect(autoTabLabel(tab, [pane({ agent: "agy", title: "Fix agy tab names", terminal_title: "" })], "local", labels)).toBe("Fix agy tab names");
+      expect(autoTabLabel(tab, [pane({ agent: "agy", title: "\u2691 1 needs you \u00b7 Fix agy tab names", terminal_title: "\u2691 1 needs you \u00b7 Fix agy tab names" })], "local", labels)).toBe("Fix agy tab names");
       expect(autoTabLabel(tab, [pane({ title: "Retry budget", terminal_title_stripped: "Other thread | app" })], "local", labels)).toBe("Retry budget");
       expect(autoTabLabel(tab, [pane({ label: "Payments", terminal_title_stripped: "Other thread | app" })], "local", labels)).toBe("Payments");
       expect(autoTabLabel(tab, [pane({ terminal_title_stripped: "Investigate the flaky retry test in CI | app" })], "local", {})).toBe("Investigate the flaky\u2026");
@@ -75,7 +78,7 @@ describe("tab names", () => {
     });
 
     it("leaves the first message's label where the agent's title only says which agent runs where", () => {
-      for (const [agent, title] of [["claude", "\u2733 Claude Code"], ["codex", "codex"], ["codex", "codex --yolo"], ["codex", " | app"], ["omp", "\u03c0 \u280b app"], ["codex", "/Users/me/app"], ["codex", "/Users/me/other"], ["codex", "~/app"], ["claude", "claude --resume 3f2a"], ["codex", "codex resume 12345"], ["codex", "cd '/Users/me/app' && codex resume 12345"], ["hermes", "/usr/local/bin/hermes chat"], ["opencode", "opencode run --model gpt"], ["codex", "\u280b"], ["codex", null], ["codex", "node"], ["claude", "zsh"]] as const) {
+      for (const [agent, title] of [["claude", "\u2733 Claude Code"], ["agy", "agy"], ["agy", "Antigravity"], ["agy", "Antigravity CLI"], ["agy", "\u2691 1 needs you"], ["agy", "agy --dangerously-skip-permissions"], ["codex", "codex"], ["codex", "Codex CLI"], ["codex", "codex --yolo"], ["codex", " | app"], ["omp", "\u03c0 \u280b app"], ["codex", "/Users/me/app"], ["codex", "/Users/me/other"], ["codex", "~/app"], ["claude", "claude --resume 3f2a"], ["codex", "codex resume 12345"], ["codex", "cd '/Users/me/app' && codex resume 12345"], ["hermes", "/usr/local/bin/hermes chat"], ["opencode", "opencode run --model gpt"], ["codex", "\u280b"], ["codex", null], ["codex", "node"], ["claude", "zsh"]] as const) {
         expect(autoTabLabel(tab, [pane({ agent, terminal_title_stripped: title })], "local", labels)).toBe("Fix the login redirect\u2026");
       }
       expect(autoTabLabel(tab, [pane({ cwd: null })], "local", {})).toBeNull();
@@ -139,6 +142,7 @@ describe("tab names", () => {
       expect(learnedAgentTitle(pane({ label: "agy" }), "agy", "local", labels)).toBeNull();
       expect(learnedAgentTitle(pane({ agent: "codex", title: "Investigate flaky retry | app", terminal_title: "Investigate flaky retry | app" }), "Investigate flaky retry | app", "local", labels)).toBeNull();
       expect(learnedAgentTitle(pane({ agent: "claude", title: "\u2733 Review the parser", terminal_title: "\u2733 Review the parser" }), "\u2733 Review the parser", "local", labels)).toBeNull();
+      expect(learnedAgentTitle(pane({ agent: "agy", title: "Multi-role PR verification design", terminal_title: "Multi-role PR verification design" }), "Multi-role PR verification design", "local", labels)).toBeNull();
       expect(learnedAgentTitle(pane({ agent: "claude", title: "Code", terminal_title: "Code" }), "Code", "local", labels)).toBeNull();
       expect(learnedAgentTitle(pane({ agent: "omp", title: "\u03c0 \u280b Review parser" }), "\u03c0 \u280b Review parser", "local", labels)).toBeNull();
       expect(learnedAgentTitle(pane({ agent: null }), "zsh", "local", labels)).toBeNull();

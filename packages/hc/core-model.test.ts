@@ -105,3 +105,26 @@ it("requests a refresh when a new terminal's first event clears its question or 
     expect(next.map(change => change.type)).toEqual(["updated", "status"]);
   }
 });
+
+it("requests a refresh when an OSC 7501 status title appears or changes without changing state", () => {
+  const model = start();
+  model.seed([{ address, turn: 0, status: { app: "antigravity", state: "working" } }]);
+  expect(model.event({
+    type: "status",
+    terminal: address,
+    data: { status: { app: "antigravity", state: "working", title: "Fix agy tab names" }, status_ms: 100 },
+  })).toMatchObject([{ type: "updated", terminal: address }, { type: "status", terminal: address, shown: "working", agent: "agy" }]);
+  // repeating the same status title emits no second updated refresh
+  expect(model.event({
+    type: "status",
+    terminal: address,
+    data: { status: { app: "antigravity", state: "working", title: "Fix agy tab names" }, status_ms: 150 },
+  }).map(change => change.type)).toEqual(["status"]);
+  // /rename while idle triggers an updated refresh immediately
+  model.event({ type: "status", terminal: address, data: { status: { app: "antigravity", state: "idle", title: "Fix agy tab names" }, status_ms: 200 } });
+  expect(model.event({
+    type: "status",
+    terminal: address,
+    data: { status: { app: "antigravity", state: "idle", title: "Renamed agy session" }, status_ms: 300 },
+  }).map(change => change.type)).toEqual(["updated", "status"]);
+});

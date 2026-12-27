@@ -18,6 +18,7 @@ import { agentOf, agentStatusOf, type CoreHost, coreStatusTime, effectiveStatus,
  */
 function shownFacts(report: unknown): string {
   if (!isRecord(report) || typeof report["state"] !== "string") return NO_FACTS;
+  const title = typeof report["title"] === "string" ? report["title"].trim() : "";
   const facts = reportedFacts({
     state: report["state"],
     ...(typeof report["app"] === "string" ? { app: report["app"] } : {}),
@@ -25,9 +26,9 @@ function shownFacts(report: unknown): string {
     ...(typeof report["msg"] === "string" ? { msg: report["msg"] } : {}),
     ...(typeof report["progress"] === "number" ? { progress: report["progress"] } : {}),
   });
-  return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null]);
+  return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null, title || null]);
 }
-const NO_FACTS = JSON.stringify([null, null, null]);
+const NO_FACTS = JSON.stringify([null, null, null, null]);
 
 /** One hc event notification (herdr-core schema/README.md, Events). */
 /** `machine`: the other machine an event is about (a `doc` there names no terminal); none for this core's own */

@@ -22,5 +22,6 @@ describe("a pane whose terminal title is empty", () => {
 
   it("still shows a title the program set", () => {
     expect(displayPaneTitle(untitled({ terminal_title: "vim notes.md" }))).toBe("vim notes.md");
+    expect(displayPaneTitle(untitled({ agent: "agy", title: "Fix agy tab names", terminal_title: "" }))).toBe("Fix agy tab names");
   });
 });

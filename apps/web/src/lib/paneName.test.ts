@@ -69,6 +69,14 @@ it("drops an omp title's glyph and spinner for a row, and keeps them for the bro
   expect(tabTitle("π ⠋ ", "omp")).toBe("");
 });
 
+it("strips Antigravity's needs-you terminal-title prefix", () => {
+  expect(stripPaneChrome("⚑ 1 needs you · Fix agy tab names", "agy")).toBe("Fix agy tab names");
+  expect(stripPaneChrome("⚑ 2 need you · Fix agy tab names", "agy")).toBe("Fix agy tab names");
+  expect(stripPaneChrome("⚑ 1 needs you", "agy")).toBe("");
+  expect(tabTitle("⚑ 1 needs you · Fix agy tab names", "agy")).toBe("Fix agy tab names");
+  expect(tabTitle("⚑ 1 needs you", "agy")).toBe("");
+});
+
 it("says each part of a row's second line once, and never the name its first line leads with", () => {
   expect(unsaidLine("Hotfix", ["Hotfix", "fix/payment", "fix-payment"])).toBe("fix/payment · fix-payment");
   expect(unsaidLine("api", ["Tab 2", "api"])).toBe("Tab 2");

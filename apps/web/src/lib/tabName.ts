@@ -36,10 +36,10 @@ function isGenericAgentTitle(
   const agent = words(kind);
   const folder = [pane.cwd, pane.foreground_cwd].flatMap((path) => path ? words(folderName(path)) : []);
   const said = new Set([...agent, ...words(pane.display_agent), ...folder]);
-  if (named.every((word) => said.has(word) || (word === "code" && named.some((other) => agent.includes(other))))) return true;
+  if (named.every((word) => said.has(word) || ((word === "code" || word === "cli") && named.some((other) => agent.includes(other))))) return true;
   const product = words(agentDisplayName(kind));
   if (product.length > 0 && product.every((word) => named.includes(word))) {
-    const productSet = new Set([...product, ...folder]);
+    const productSet = new Set([...product, "cli", ...folder]);
     if (named.every((word) => productSet.has(word))) return true;
   }
   return false;
@@ -47,9 +47,10 @@ function isGenericAgentTitle(
 
 /**
  * The agents whose terminal title names the conversation: Codex's "<thread> | <folder>", Claude
- * Code's "\u2733 <topic>". Another agent's says what it is doing ("\u03c0 \u280b app"), which names no tab.
+ * Code's "\u2733 <topic>", Antigravity's "<topic>" (or "\u2691 N need(s) you \u00b7 <topic>").
+ * Another agent's says what it is doing ("\u03c0 \u280b app"), which names no tab.
  */
-const CONVERSATION_TITLES: ReadonlySet<string> = new Set(["codex", "claude"]);
+const CONVERSATION_TITLES: ReadonlySet<string> = new Set(["codex", "claude", "agy"]);
 
 export function agentPaneName(pane: Partial<TabPane>, uploadFolder?: string): string | null {
   if (!pane.agent) return null;

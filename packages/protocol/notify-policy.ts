@@ -21,10 +21,10 @@ export function alertStatus(status: AgentStatus, backgroundWorkRuns: boolean | u
   return backgroundWorkRuns === true && !isAgentBusy(status) ? "working" : status;
 }
 
-export function paneTitle(pane: Pick<PaneInfo, "pane_id" | "cwd" | "terminal_title" | "terminal_title_stripped">): string {
+export function paneTitle(pane: Pick<PaneInfo, "pane_id" | "cwd" | "terminal_title" | "terminal_title_stripped"> & { title?: string | null | undefined }): string {
   const title = pane.terminal_title_stripped ?? pane.terminal_title;
-  // herdr-core reports a title no program set as "": that is none, and the folder names the pane (#3231)
-  return title?.trim() ? title : pane.cwd || pane.pane_id;
+  // herdr-core reports a title no program set as "": that is none, and a reported title or the folder names the pane (#3231)
+  return title?.trim() ? title : pane.title?.trim() ? pane.title : pane.cwd || pane.pane_id;
 }
 
 export function pushPaneTitle(pane: Parameters<typeof paneTitle>[0] & Pick<PaneInfo, "agent" | "label">): string {
