@@ -189,6 +189,8 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     ["empty statusLine", "", ">"],
     ["empty statusLine with mode hint", "", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
     ["Hindsight statusLine with mode hint", "\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
+    ["empty statusLine with mode hint wrapped in its keys", "", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
+    ["native footer with mode hint wrapped in its keys", "\n? for shortcuts", "> Auto mode: edits & safe commands auto-approved (shift+tab to\n  cycle)"],
     ["stacked statusLine with mode hint", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
   ] as const)("delivers the first Chat message on hc when %s replaces or stacks the footer", (_label, tail, promptRow) => withOwner(async f => {
     const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n${promptRow}\n${rule}${tail}`;
@@ -199,7 +201,7 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
       const reply = await read(request, ...args);
       if (f.writes.length || request.format !== "ansi" || !hintText) return reply;
       const muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
-      return { ...reply, text: reply.text.replace(hintText, muted(hintText)).replace("? for shortcuts", muted("? for shortcuts")) };
+      return { ...reply, text: reply.text.replace(hintText, hintText.split("\n").map(muted).join("\n")).replace("? for shortcuts", muted("? for shortcuts")) };
     });
     // Brand-new pane never yet visited before the first Chat submit arrives, then queued/targeted send on hc.
     f.unwritten(() => f.writes.length ? afterPaste : startScreen);
@@ -221,9 +223,13 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     expect(f.writes).toEqual(["A:hc.input:\x1b[200~hello from chat\x1b[201~", "A:hc.input:\r"]);
   }, { fresh: true }));
 
-  it("refuses typed mode-hint words on a footerless start screen as input_draft", () => withOwner(async f => {
-    const hintText = "Accept-edits mode: file edits auto-approved (shift+tab to cycle)";
-    const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n> ${hintText}\n${rule}`;
+  it.each([
+    ["in one row", "Accept-edits mode: file edits auto-approved (shift+tab to cycle)", ""],
+    ["wrapped in its keys", "Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)", ""],
+    ["wrapped in its keys, over a footer", "Auto mode: edits & safe commands auto-approved (shift+tab to\n  cycle)", "\n? for shortcuts"],
+    ["wrapped inside a word", "Auto mode: edits & safe commands auto-approved (shift+t\n  ab to cycle)", ""],
+  ])("refuses typed mode-hint words on a start screen as input_draft (%s)", (_label, hintText, tail) => withOwner(async f => {
+    const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n> ${hintText}\n${rule}${tail}`;
     const read = herdr.paneRead;
     using _ansi = spyOn(herdr, "paneRead").mockImplementation(async (request, ...args) => {
       const reply = await read(request, ...args);

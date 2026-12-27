@@ -9,7 +9,7 @@
  */
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
-import { agyOpeningVisit, agyOwnsPane, agyVisit, agyVisitStore, releaseAgyPane } from "../agents/agy/agy-store.ts";
+import { agyFirstVisit, agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
@@ -107,8 +107,8 @@ export function verifyAgyArrival(
   if (identity.agent === "agy" && currentVisit !== submitted.agyVisit) {
     // A brand-new pane never yet visited before this submit arrived (`submitted.agyVisit === undefined`)
     // mints its initial empty visit during `currentIdentity` when the Agy in front has begun no conversation.
-    if (submitted.agyVisit === undefined && agyVisitStore(submitted.paneId) === null
-      && agyOpeningVisit(submitted.paneId) === undefined && identity.agySelection?.startsWith("unwritten:agy:")) {
+    // A visit made while the submit waited, of a conversation Agy has left since, is not that one.
+    if (submitted.agyVisit === undefined && agyFirstVisit(submitted.paneId) === currentVisit && identity.agySelection?.startsWith("unwritten:agy:")) {
       return;
     }
     throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "agy-visit-changed");

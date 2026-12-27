@@ -88,7 +88,7 @@ export async function agyPaneProcess(
 
 // A read through Chat also counts as a visit. Returning to the same PID and file must not revive
 // a previous answer or pending send. Eviction forgets the visit, never reuses its identity.
-const visits = new Map<string, { store: AgyStore | null; id: string; emptyVisit?: string }>();
+const visits = new Map<string, { store: AgyStore | null; id: string; emptyVisit?: string; first?: true }>();
 
 export function agyVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.id;
@@ -102,6 +102,12 @@ export function agyVisitStore(paneId: string): AgyStore | null {
 /** Only for knowing a new Agy's first conversation as its own. Never use an old visit to send input. */
 export function agyOpeningVisit(paneId: string): string | undefined {
   return visits.get(paneId)?.emptyVisit;
+}
+
+/** The visit there is, where it is the first one of its pane and found an Agy that holds no conversation. */
+export function agyFirstVisit(paneId: string): string | undefined {
+  const entry = visits.get(paneId);
+  return entry?.first && entry.store === null ? entry.id : undefined;
 }
 
 /** Keep the visit until the owner exits or the PID belongs to another process. */
@@ -149,7 +155,7 @@ export async function resolveAgyStore(pane: Pick<HerdrPane, "agent" | "pane_id">
   }
   // An older lookup cannot replace a newer observation.
   if (before !== current) return null;
-  visits.set(id, { store, id: crypto.randomUUID(), ...(store && current?.store === null && { emptyVisit: current.id }) });
+  visits.set(id, { store, id: crypto.randomUUID(), ...(store && current?.store === null && { emptyVisit: current.id }), ...(!current && { first: true as const }) });
   if (visits.size > 4096) visits.delete(visits.keys().next().value!);
   return store;
 }

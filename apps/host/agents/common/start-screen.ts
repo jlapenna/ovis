@@ -353,6 +353,13 @@ function promptBoxRules(lines: readonly string[]) {
   return { top, bottom };
 }
 
+/** Whether the input box at the bottom of the screen holds its prompt and nothing else, whatever stands under it. */
+export function promptBoxBare(screen: string, mark: ">" | "❯"): boolean {
+  const lines = screen.split("\n"), { top, bottom } = promptBoxRules(lines);
+  const box = top < 0 ? [] : lines.slice(top + 1, bottom).filter((line) => line.trim() !== "");
+  return box.length === 1 && box[0]!.trim() === mark;
+}
+
 /**
  * Whether the input box at the bottom of the screen (Agy draws `>`, OmO `❯`) shows just the prompt
  * and any expected text. An unreadable box, dialog or scrolled view returns null.
