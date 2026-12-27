@@ -409,7 +409,7 @@ describe("a pane's model controls, as each agent offers them (today's paths, kep
     try {
       panes({ [paneId]: { agent: "claude" } });
       const sent: string[] = [];
-      const session = "11111111-2222-4333-8444-555555555555";
+      const session = stays ? "AAAAAAAA-2222-4333-8444-555555555555" : "11111111-2222-4333-8444-555555555555";
       let now = { model: null as string | null, history: `unwritten:${session}` }, there = session;
       spy(machine, "machineClaude", async () => ({ pid: 7, session: there }));
       claudeTerminal(() => now, text => { sent.push(text); now = { model: text.slice("/model ".length), history: "written" }; if (!stays) there = "99999999-2222-4333-8444-555555555555"; });

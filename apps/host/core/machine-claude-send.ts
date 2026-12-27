@@ -183,7 +183,9 @@ export async function sendToMachineAgent(message: Submit, text: string, send: Se
   const confirm = async (): Promise<boolean> => {
     // asked on both sides of a guard that has nothing to ask here: the machine is not asked twice in a row
     if (performance.now() - sureAt < SURE_MS) return true;
-    const [conversation, taken] = await Promise.all([agent.same(pane, target, send.lifetime(), send.arrived).catch((error: unknown) => { unnamed = error; return false; }), agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE))]);
+    // the conversation last, right before the write: hc itself holds a send while somebody types there, and knows no conversation
+    const taken = await agent.boxTaken(paneId).catch(() => new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE));
+    const conversation = await agent.same(pane, target, send.lifetime(), send.arrived).catch((error: unknown) => { unnamed = error; return false; });
     // a menu can also hide what tells the conversation: it is what there is to close
     refused = unnamed ?? (conversation === false ? targetChanged("machine-agent-changed")
       : taken ?? (conversation === null ? new HerdrError("agent_not_ready", MACHINE_SILENT_MESSAGE) : null));

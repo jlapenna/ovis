@@ -196,7 +196,7 @@ async function claudeReports(paneId: string, written: boolean, metadata: Convers
  * and its panes carry no session to compare (`unwritten:launch:…` is a guess made here, and none of its names).
  */
 const unwrittenHere = (pane: HerdrPane, history: string | null): boolean => onMachineClaude(pane)
-  ? /^unwritten:[0-9a-f-]{36}$/.test(history ?? "")
+  ? /^unwritten:[0-9a-f-]{36}$/i.test(history ?? "")
   : pane.agent_session?.kind === "id" && history === `unwritten:${pane.agent_session.value}`;
 
 const claudeTerminalControl = (pane: HerdrPane, confirm: ConfirmModelSwitch | undefined): Promise<ModelControl | null> => typedTerminalControl(pane, {

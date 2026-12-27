@@ -168,6 +168,17 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     expect(readFileSync(await transcripts.read(hc, "t1"), "utf8")).toBe("1\n2\n3\n");
   });
 
+  it("lets two terminals that show one large session read it on together, and never starts either again", async () => {
+    record(SESSION);
+    const file = join(project(), `${SESSION}.jsonl`);
+    writeFileSync(file, Buffer.alloc(29_000_000, "0123456789\n"));
+    const paths = await Promise.all([transcripts.read(hc, "t1"), transcripts.read(hc, "t2")]);
+    expect(paths[0]).toBe(paths[1]);
+    expect(readFileSync(paths[0]!).equals(readFileSync(file))).toBe(true);
+    // five parts for each at most, and one answer thrown away where the other was first
+    expect(sent.length).toBeLessThanOrEqual(11);
+  });
+
   it("keeps no copy that a read under way would write after the last clearing", async () => {
     record(SESSION);
     writeFileSync(join(project(), `${SESSION}.jsonl`), "1\n");
