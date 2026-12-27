@@ -20,6 +20,7 @@ it("reads the thread Codex's status line names, and none from what was said or t
   const alone = (draft: string[], status: string[]) => ["• ok", "", "› Look at", ...draft, "", ...status, "  ← for agents · ? for shortcuts"].join("\n");
   expect(codexStatusThread(alone([], [`  ${A}`]))).toBe(A);
   expect(codexStatusThread(alone([`  ${B}`], [`  ${A}`]))).toBe(A);
+  expect(codexStatusThread(alone([`  ${A}`], [`  ${A}`]))).toBe(A);
   expect(codexStatusThread(alone([`  ${B}`], []))).toBeNull();
   expect(codexStatusThread(`› Look at\n  ${B}`)).toBeNull();
   expect(codexStatusThread(screen(`${A} · is the thread`))).toBeNull();

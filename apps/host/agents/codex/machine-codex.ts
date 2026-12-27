@@ -125,11 +125,11 @@ export interface MachineCodex {
  */
 export function codexStatusThread(screen: string): string | null {
   const lines = screen.trimEnd().split("\n"), gap = findLastIndex(lines, (row) => row.trim() === "");
-  const foot = gap > findLastIndex(lines, (row) => /^›(?:\s|$)/u.test(row)) ? lines.slice(gap + 1) : [];
-  const rows = screen.split("\n").filter((row) => row.trim() !== ""), composer = findLastIndex(rows, (row) => /^›(?:\s|$)/u.test(row));
+  const composer = findLastIndex(lines, (row) => /^›(?:\s|$)/u.test(row));
   if (composer < 0) return null;
-  const named = rows.slice(Math.max(composer + 1, rows.length - 3)).filter((row) => row.includes(" · ") || foot.includes(row))
-    .flatMap((row) => row.split(" · ").map((part) => part.trim()).filter((part) => UUID.test(part)));
+  const named = lines.map((row, at) => ({ row, at })).filter(({ row }) => row.trim() !== "").slice(-3)
+    .filter(({ row, at }) => at > composer && (row.includes(" · ") || (gap > composer && at > gap)))
+    .flatMap(({ row }) => row.split(" · ").map((part) => part.trim()).filter((part) => UUID.test(part)));
   return named.length === 1 ? named[0]!.toLowerCase() : null;
 }
 
