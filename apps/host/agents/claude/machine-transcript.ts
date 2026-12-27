@@ -73,8 +73,9 @@ for f in "$store"/*/"$id.jsonl"; do
 done
 [ -n "$file" ] || exit 0
 exec < "$file"
-is=$(stat -L -c %d:%i -- "$file" 2>/dev/null || stat -L -f %d:%i -- "$file") || exit 4
-size=$(($(wc -c < "$file")))
+# of the file that is open, as another one may have taken its path since; without a path, macOS's stat tells its input
+is=$(stat -L -c %d:%i:%s /dev/fd/0 2>/dev/null || stat -f %d:%i:%z) || exit 4
+size=\${is##*:} is=\${is%:*}
 [ "$is" = "$had" ] && [ "$from" -le "$size" ] || from=0
 printf '%s\\000%s\\000%s\\000%s\\000' "$file" "$is" "$size" "$from"
 tail -c "+$((from + 1))" | head -c "$max"`;

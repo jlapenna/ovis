@@ -90,6 +90,21 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     expect(readFileSync(await read(), "utf8")).toBe("another file\n");
   });
 
+  it("tells the file it read from one put in its place meanwhile, of the same size and end", async () => {
+    record(SESSION);
+    const file = join(project(), `${SESSION}.jsonl`), end = "z".repeat(2000), bin = join(dir, "bin");
+    writeFileSync(file, `one${end}`);
+    writeFileSync(join(dir, "next"), `two${end}`);
+    // replaced between the opening and the first look at what is open
+    mkdirSync(bin);
+    writeFileSync(join(bin, "stat"), `#!/bin/sh\n[ ! -e '${join(dir, "next")}' ] || mv '${join(dir, "next")}' '${file}'\nPATH=\${PATH#*:}\nexec stat "$@"\n`, { mode: 0o755 });
+    const path = process.env["PATH"];
+    process.env["PATH"] = `${bin}:${path}`;
+    try { expect(readFileSync(await read(), "utf8").slice(0, 3)).toBe("one"); }
+    finally { process.env["PATH"] = path; }
+    expect(readFileSync(await read(), "utf8").slice(0, 3)).toBe("two");
+  });
+
   it("follows the process to its next session, and tells one not written yet", async () => {
     record(SESSION);
     writeFileSync(join(project(), `${SESSION}.jsonl`), "old\n");
