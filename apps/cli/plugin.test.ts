@@ -1471,6 +1471,26 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     const signedIn = (auth: string) => ["ovis /api/health?scope=bridge none", `ovis /api/session/passive ${auth}`];
     try {
       settings(ovis.port);
+      // an answer in Ovis's shape is not enough: with no record of this account's own server there, the token stays here
+      const record = (port: number | undefined, pid = process.pid) => {
+        const reading = readProcessBirth(process.pid);
+        if (reading.state !== "identified") throw new Error("this test has no birth");
+        mkdirSync(join(scratch, "state"), { recursive: true });
+        writeFileSync(join(scratch, "state", "server.pid"), `${process.pid}\n`);
+        writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid, birth: reading.birth, port }));
+      };
+      const kept = async () => {
+        const { err } = await run("sdk", none, { args: LIST });
+        expect(JSON.parse(err).error).toMatchObject({ code: "host_unverified", message: expect.stringContaining("not the one this account started") });
+        expect(sent.splice(0).filter((line) => !line.endsWith(" none"))).toEqual([]);
+      };
+      await kept();
+      record(stray.port);
+      await kept();
+      record(ovis.port, process.pid + 1);
+      await kept();
+      record(ovis.port);
+
       const sdk = await run("sdk", none, { args: LIST });
       expect(sdk.exitCode, sdk.err).toBe(0);
       expect(sent.splice(0)).toEqual(signedIn("Bearer SETTINGS_TOKEN"));
@@ -1492,6 +1512,7 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
 
       // nor is another program on the port the settings name
       settings(stray.port);
+      record(stray.port);
       const refused = await run("sdk", none, { args: LIST });
       expect(JSON.parse(refused.err).error.code).toBe("host_unverified");
       expect(sent.filter((line) => !line.endsWith(" none"))).toEqual([]);

@@ -57,8 +57,11 @@ export interface SdkCommandDeps {
   readonly signal?: AbortSignal;
   /** The Ovis this command belongs to (apps/cli/plugin-port.ts commandServer), asked when neither --url nor OVIS_URL names one. */
   readonly ownHost?: () => Promise<string>;
-  /** The token in that Ovis's own settings, asked only for the host `ownHost` found and where the caller gives no credential. */
-  readonly ownToken?: () => string | undefined;
+  /**
+   * The token in that Ovis's own settings, asked only for the host `ownHost` found and where the caller gives no
+   * credential, and whether the server this account started is the one at an address (plugin-record.ts provedServerAt).
+   */
+  readonly ownToken?: { readonly value: () => string | undefined; readonly provedAt: (url: string) => boolean };
 }
 
 /** The `--restart-wait SECONDS` of a command: how long its calls wait for an Ovis that restarts, 0 for the error at once. */
@@ -75,7 +78,8 @@ export function parseRestartWait(value: string): number {
  * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
  * ambient host stays OVIS_URL or the loopback default. A host a command found
  * (PORT, the port a start kept, the default) is sent the environment's token, or else
- * the one in its own settings (`ownToken`), only after it answered as an Ovis, asked as
+ * the one in its own settings (`ownToken`), only after it answered as an Ovis, and the settings' only while it is also the
+ * server this account recorded, asked as
  * `ovis status` asks it (bridgeHealth) with no token, no proxy and no redirect, and the requests then go to it the same
  * direct way. It is asked before the client is handed out and, while it has not answered so, again before each request
  * and each socket: a command starts with Ovis down, and its requests fail until
@@ -92,7 +96,7 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const host = named ? undefined : await deps.ownHost?.();
   const resolved = resolveOvisConnection(flags, env, host);
   // a terminal of this Ovis is never handed its token, so a command run there takes it from where the server reads it
-  const ownToken = !named && resolved.token === undefined && resolved.deviceToken === undefined ? deps.ownToken?.()?.trim() : undefined;
+  const ownToken = !named && resolved.token === undefined && resolved.deviceToken === undefined ? deps.ownToken?.value()?.trim() : undefined;
   // the name the host's remote action log records for this command (docs/remote-audit.md)
   const connection: OvisClientHttpOptions = {
     ...resolved, ...(ownToken ? { token: ownToken } : {}), ...(caller === undefined ? {} : { client: caller }),
@@ -112,23 +116,32 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const { bridgeAnswer } = await import("./plugin-server.ts");
   let last: Awaited<ReturnType<typeof bridgeAnswer>> = null;
   const barred = () => last === "barred" ? networkForbidden(transport.baseUrl) : null;
-  const unverified = () => barred() ?? new OvisError({
+  let unproved = false;
+  const unverified = () => barred() ?? (unproved ? new OvisError({
+    kind: "unreachable",
+    code: "host_unverified",
+    message: `The Ovis at ${transport.baseUrl} is not the one this account started, so its settings' token was not sent there.`,
+    hint: "Restart Ovis, or set OVIS_TOKEN for this command.",
+    details: { answered: true },
+  }) : new OvisError({
     kind: "unreachable",
     code: "host_unverified",
     message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
     hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
     // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
     ...(last === "stranger" ? { details: { answered: true } } : {}),
-  });
+  }));
   let verified = false;
   let asking: Promise<boolean> | null = null;
   const ask = (): Promise<boolean> => {
     if (asking !== null) return asking;
     const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
-      const ovis = answer !== null && typeof answer !== "string";
+      const answered = answer !== null && typeof answer !== "string";
+      const ovis = answered && (!ownToken || deps.ownToken?.provedAt(connection.url) === true);
       if (asking === asked) {
         verified = ovis;
         last = answer;
+        unproved = answered && !ovis;
         if (!verified) asking = null;
       }
       return ovis;
