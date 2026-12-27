@@ -5,7 +5,7 @@ import { inputRowState, screenFromAnsi } from "../../../packages/protocol/input-
 import { canQueueText } from "../../../packages/protocol/submit.ts";
 import { AGENT_INPUT_DRAFT_MESSAGE, MACHINE_SWITCHED_MESSAGE, MACHINE_UNCONFIRMED_MESSAGE } from "../../../packages/protocol/submit-outcome.ts";
 import { agyBoxOnScreen } from "../agents/agy/agy-input.ts";
-import { agyOpeningVisit, agyVisit, resolveAgyStore } from "../agents/agy/agy-store.ts";
+import { agyOpeningVisit, agyVisit, agyVisitStore, resolveAgyStore } from "../agents/agy/agy-store.ts";
 import { type Before, machineCodexNow, machineCodexRecorded, machineCodexSession, type MachineCodexShown } from "../agents/codex/machine-codex.ts";
 import { codexChatInFront } from "../dialogs/codex-side-chat.ts";
 import { codexOwnScreenOpen } from "../dialogs/codex.ts";
@@ -63,7 +63,7 @@ async function codexBoxTaken(paneId: string): Promise<HerdrError | null> {
 }
 
 /** What the page and Ovis knew of the conversation when the message came, for one that names none. */
-interface Arrived { readonly claude: string | undefined; readonly agy: string | undefined; codex: MachineCodexShown | undefined; before?: Before | undefined }
+interface Arrived { readonly claude: string | undefined; agy: string | undefined; codex: MachineCodexShown | undefined; before?: Before | undefined }
 
 interface MachineAgent {
   readonly name: string;
@@ -119,14 +119,24 @@ const AGENTS: Readonly<Record<string, MachineAgent>> = {
   agy: {
     name: "Antigravity", boxTaken: agyBoxTaken,
     same: async (pane, target, lifetime, arrived) => {
+      const unvisited = agyVisit(pane.pane_id) === undefined;
       const selection = await agySelection(pane.pane_id).catch(() => undefined);
       if (selection === undefined) return null;
       if (selection === null) return false;
-      return target !== undefined ? agyBinding(pane, selection, lifetime) === target : arrived.agy !== undefined && agyVisit(pane.pane_id) === arrived.agy;
+      if (target !== undefined) {
+        if (agyBinding(pane, selection, lifetime) !== target) return false;
+        arrived.agy = agyVisit(pane.pane_id);
+        return arrived.agy !== undefined;
+      }
+      if (arrived.agy === undefined && unvisited && selection.startsWith("unwritten:agy:")
+        && agyVisitStore(pane.pane_id) === null && agyOpeningVisit(pane.pane_id) === undefined) {
+        arrived.agy = agyVisit(pane.pane_id);
+      }
+      return arrived.agy !== undefined && agyVisit(pane.pane_id) === arrived.agy;
     },
     // what names the conversation changes as Agy records its first message, while its visit goes on; one that had none begins one
     still: async (pane, _target, _lifetime, arrived) => {
-      if (await resolveAgyStore(pane).then(() => false, () => true)) return null;
+      if (arrived.agy === undefined || await resolveAgyStore(pane).then(() => false, () => true)) return null;
       return agyVisit(pane.pane_id) === arrived.agy || agyOpeningVisit(pane.pane_id) === arrived.agy;
     },
   },

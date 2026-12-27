@@ -217,6 +217,29 @@ describe("to an Antigravity", () => {
     expect([await say(), unsure, typed.length]).toEqual(["submit_changed", 1, 2]);
   });
 
+  it("begins a cold unused Agy not yet visited here, while refusing an unnamed cold send to an existing conversation", async () => {
+    let paneId = "a-cold-existing";
+    spyOn(herdr, "paneGet").mockImplementation(async () => ({ ...agy, pane_id: paneId, terminal_id: `term-${paneId}` }) as never);
+    const cold = (more: Record<string, unknown> = {}) => sendToMachineAgent(
+      { type: "submit", id: 1, pane_id: paneId, text: "hello", payload: "hello", ...more } as Extract<ClientMessage, { type: "submit" }>, "hello",
+      { writer: () => ovisWriter("composer"), lifetime: () => "life", lease: () => () => {}, arrived: { claude: undefined, agy: undefined, codex: undefined }, uncertain: () => { unsure++; } }).catch((error: { code?: string }) => error.code);
+    expect(agyVisit(paneId)).toBeUndefined();
+    expect([await cold(), typed.length]).toEqual(["pending_target_changed", 0]);
+
+    paneId = "a-cold-unused";
+    shown = null;
+    expect(agyVisit(paneId)).toBeUndefined();
+    afterwards = () => { shown = SESSIONS[0]; ledger = null; };
+    expect([await cold(), unsure, typed.length]).toEqual([true, 0, 1]);
+
+    paneId = "a-cold-target";
+    shown = SESSIONS[0];
+    ledger = "1:2";
+    const bound = agyBinding({ ...agy, pane_id: paneId, terminal_id: `term-${paneId}` }, await agySelection(paneId), "life")!;
+    afterwards = () => { shown = SESSIONS[1]; };
+    expect([await cold({ expected_target: bound }), unsure, typed.length]).toEqual(["submit_changed", 1, 2]);
+  });
+
   it("types nothing over a draft, under a menu, or where the machine does not answer", async () => {
     await agySelection("a1");
     screen = ["  Done.", RULED, "> half", RULED].join("\n");
