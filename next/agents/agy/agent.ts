@@ -13,4 +13,9 @@ export const agy: Agent = {
   permissions: { on: ["--dangerously-skip-permissions"] },
   efforts: option("--effort", "low", "medium", "high", "xhigh", "max"),
   question, press, input, unsaid, written, background: {}, commands, aside, records, limits, models, runs,
+  topic(title) {
+    if (title === "Antigravity CLI") return null;
+    if (/^(?:⚑\s+)?\d+\s+needs?\s+you$/u.test(title)) return undefined;
+    return title.replace(/^(?:⚑\s+)?\d+\s+needs?\s+you\s*·\s*/u, "");
+  },
 };

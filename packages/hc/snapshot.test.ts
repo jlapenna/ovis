@@ -554,6 +554,31 @@ describe("buildSnapshot, what herdr-core reports beyond placement", () => {
       ["t3", "Fallback title", "Fallback title"],
     ]);
   });
+
+  it("leaves standalone and helper agent tabs numbered for conversation naming unless ovis.tab or ovis.pane was set", () => {
+    const kept = { "herdr.space": "s1", "herdr.tab": "tb1" };
+    const snapshot = buildSnapshot([
+      terminal("t1", { labels: kept, status: { app: "claude-code", state: "idle" } }),
+      terminal("t2", { parent: "t1", name: "fix-login-slug", title: "Fix login redirect", status: { app: "claude-code", state: "working" } }),
+      terminal("t3", { parent: "t1", name: "custom-fork", labels: { "ovis.tab": "Pinned Tab", "ovis.pane": "Pinned Pane" }, status: { app: "antigravity", state: "idle", title: "Ignored" } }),
+      terminal("t4", { name: "homelab-sweep", title: "Sweep stale branches", status: { app: "codex", state: "idle" } }),
+      terminal("t5", { name: "worker" }),
+    ], null, "0.1.23");
+    expect(snapshot.tabs.map((t) => [t.tab_id, t.workspace_id, t.label, t.number])).toEqual([
+      ["tb1", "s1", "1", 1],
+      ["s1:t2", "s1", "2", 2],
+      ["s1:t3", "s1", "Pinned Tab", 3],
+      [`${OTHER_WORKSPACE_ID}:t4`, OTHER_WORKSPACE_ID, "1", 1],
+      [`${OTHER_WORKSPACE_ID}:t5`, OTHER_WORKSPACE_ID, "worker", 2],
+    ]);
+    expect(snapshot.panes.map((p) => [p.pane_id, p.label])).toEqual([
+      ["t1", null],
+      ["t2", null],
+      ["t3", "Pinned Pane"],
+      ["t4", null],
+      ["t5", "worker"],
+    ]);
+  });
 });
 
 // herdr-core 74d904e (status.rs `active`): a terminal with no root report is blocked while a child record is, as a

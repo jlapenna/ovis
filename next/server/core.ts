@@ -59,15 +59,16 @@ function statusOf({ address, turn, labels }: Terminal, said: string | null | und
 }
 
 function paneOf(terminal: Terminal, first: FirstTurns): Found {
-  const { address: id, status, records, foreground, labels, title, name } = terminal;
+  const { address: id, status, records, foreground, labels, title, name: rawName } = terminal;
   const folder = foreground?.cwd || terminal.cwd;
   // a program that waits before its first report, for a trust dialog say, says so in a record of its own
   const report = status ?? Object.values(records).find((record) => record.state === "blocked");
   const program = report?.app ?? (foreground?.name && isAgent(foreground.name) ? foreground.name : null);
-  const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal);
+  const agent = program ? agentNamed(program) : null, since = agent && sinceOf(terminal), name = agent ? null : rawName;
   const background = agent && report?.state === "working" && agentOf(agent.id)?.background?.told?.(report.msg ?? "");
   // Antigravity leaves its terminal the shell's title and names its conversation in its reports. Where it is known what an agent's title says, that counts
-  const titled = agent && !agentOf(agent.id)?.topic && report?.title || title;
+  const reported = report?.title?.trim();
+  const titled = agent && (agent.id === "agy" || !agentOf(agent.id)?.topic) && reported || title;
   return { kind: "pane", id, term: id, agent, status: statusOf(terminal, report?.state, first), folder, given: labels["ovis.pane"] || name || null, ...labels["ovis.pane"] ? { named: true as const } : {}, titled: titled || null, terminal: `${id}.${foreground?.pid}`, ...background ? { background } : since ? { since } : {}, ...agent && report?.state === "error" ? { failed: true as const } : {} };
 }
 

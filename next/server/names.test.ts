@@ -19,7 +19,8 @@ it("knows of each agent what of its title is the conversation's name", () => {
   const says = (agent: string, ...titles: string[]): string[] => titles.map((title) => names([pane("a", agent, title)])[0]!);
   // an agent that has not named its terminal leaves there what the shell called it
   expect(says("claude", "✳ Fix the login", "/review the login", "sam@desk: ~/shop", "~/shop", "/home/sam/shop", "/srv/old")).toEqual(["Fix the login", "/review the login", "shop", "shop", "shop", "shop"]);
-  expect(says("agy", "agy --conversation 1", "cd '/home/sam/web' && agy --conversation ", "agy")).toEqual(["shop", "shop", "shop"]);
+  expect(says("agy", "Fix the login", "⚑ 1 needs you · Fix the login", "⚑ 2 need you · Fix the login", "⚑ 1 needs you", "Antigravity CLI", "Antigravity", "agy --conversation 1", "cd '/home/sam/web' && agy --conversation ", "agy"))
+    .toEqual(["Fix the login", "Fix the login", "Fix the login", "shop", "shop", "shop", "shop", "shop", "shop"]);
   expect(says("newcomer", "cd '/home/sam/web' && newcomer resume 12345", "newcomer resume 12345", "/usr/bin/newcomer run --model x", "✳ newcomer guide")).toEqual(["shop", "shop", "shop", "newcomer guide"]);
   expect(says("codex", "⠋ Fix a | b | web", "web", "Fix it", "[ ! ] Action Required | web")).toEqual(["Fix a | b", "shop", "Fix it", "shop"]);
   // a file sent along is no part of it, but one that somebody writes about is
@@ -47,6 +48,16 @@ it("keeps the conversation's name while the title tells only what its agent does
   // in herdr-core a terminal stays the same when its agent is started anew
   const core = (pid: number, title: string): string => all.of(arrange([{ address: "t1", state: "live", cwd: "/shop", title, labels: {}, records: {}, status: { app: "omo", state: "working" }, foreground: { pid } }], null, []).panes, [])[0]!.title;
   expect([core(1, "OmO - Fix the login - shop"), core(1, "OmO - Running bash: ls"), core(2, "OmO - Running bash: ls")]).toEqual(["Fix the login", "Fix the login", "shop"]);
+  // Antigravity keeps its conversation title across bare attention titles, prefers OSC 7501 status.title, and ignores hc's CLI terminal name slug unless ovis.pane was set
+  expect(["Fix the login", "⚑ 1 needs you", "Antigravity CLI"].map((titled) => after("agy", titled))).toEqual(["Fix the login", "Fix the login", "shop"]);
+  const agyCore = arrange([
+    { address: "t1", state: "live", cwd: "/shop", name: "fix-login-slug", title: "⚑ 1 needs you · Old title", labels: {}, records: {}, status: { app: "antigravity", state: "blocked", title: "Fix agy tab names" } },
+    { address: "t2", state: "live", cwd: "/shop", name: "fix-login-2", title: "⚑ 1 needs you · Fallback title", labels: {}, records: {}, status: { app: "antigravity", state: "blocked", title: "   " } },
+    { address: "t3", state: "live", cwd: "/shop", name: "named-pane", title: "Fix agy tab names", labels: { "ovis.pane": "Payments" }, records: {}, status: { app: "antigravity", state: "idle", title: "Fix agy tab names" } },
+    { address: "t4", state: "live", cwd: "/shop", name: "worker", title: "", labels: {}, records: {} },
+  ], null, []);
+  expect(new Names().of(agyCore.panes, agyCore.tabs).map(({ title, topic }) => topic ? `${title} / ${topic}` : title))
+    .toEqual(["Fix agy tab names", "Fallback title", "Payments / Fix agy tab names", "worker"]);
 });
 
 it("tells which agents nobody has named, nor they themselves", () => {

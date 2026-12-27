@@ -269,6 +269,10 @@ function whereOf(terminal: HcTerminal): string[] | undefined {
 }
 
 // the Herdr app labels its terminals `where`: `<space> / <tab>`
+function ownTabLabel(terminal: HcTerminal, host: CoreHost): string {
+  return terminal.labels?.[TAB_NAME_LABEL] || (agentOf(terminal, host) ? "" : terminal.name || terminal.address);
+}
+
 function groups(terminals: readonly HcTerminal[], layout: unknown, host: CoreHost = coreHost(false)): Group[] {
   const own = layout === null || layout === undefined;
   const live = new Map(terminals.filter((terminal) => terminal.state === "live" && !onOtherMachine(terminal.address)).map((terminal) => [terminal.address, terminal]));
@@ -359,7 +363,7 @@ function groups(terminals: readonly HcTerminal[], layout: unknown, host: CoreHos
       let tabId = `${home.group.id}:${terminal.address}`;
       for (let n = 2; ids.has(tabId); n++) tabId = `${home.group.id}:${terminal.address}:${n}`;
       ids.add(tabId);
-      const tab: ShownTab = { id: tabId, label: terminal.labels?.[TAB_NAME_LABEL] || terminal.name || terminal.address, terminals: [terminal], root: null, kept: false };
+      const tab: ShownTab = { id: tabId, label: ownTabLabel(terminal, host), terminals: [terminal], root: null, kept: false };
       let at = home.group.tabs.indexOf(home.tab) + 1;
       while (at < home.group.tabs.length && below(home.group.tabs[at]!, home.tab)) at++;
       home.group.tabs.splice(at, 0, tab);
@@ -389,7 +393,7 @@ function groups(terminals: readonly HcTerminal[], layout: unknown, host: CoreHos
     shown.push({
       id: OTHER_WORKSPACE_ID,
       label: "Other terminals",
-      tabs: rest.map((terminal) => ({ id: `${OTHER_WORKSPACE_ID}:${terminal.address}`, label: terminal.labels?.[TAB_NAME_LABEL] || terminal.name || terminal.address, terminals: [terminal], root: null, kept: false })),
+      tabs: rest.map((terminal) => ({ id: `${OTHER_WORKSPACE_ID}:${terminal.address}`, label: ownTabLabel(terminal, host), terminals: [terminal], root: null, kept: false })),
     });
   }
   return shown;
@@ -413,6 +417,7 @@ export function paneOf(terminal: HcTerminal, workspaceId: string, tabId: string,
   const status = effectiveStatus(terminal.status, terminal.records);
   const time = terminal.status ? coreStatusTime(status, terminal.status_ms) : undefined;
   const statusTitle = status?.title?.trim();
+  const agent = agentOf(terminal, host);
   return {
     ...(time ? { core_status_time: time } : {}),
     ...(session ? { agent_session: session } : {}),
@@ -424,13 +429,13 @@ export function paneOf(terminal: HcTerminal, workspaceId: string, tabId: string,
     grid: { cols: terminal.cols, rows: terminal.rows },
     workspace_id: workspaceId,
     tab_id: tabId,
-    agent: agentOf(terminal, host),
+    agent,
     agent_status: shownStatusOf(status, terminal.turn, terminal.labels, firstTurn?.(terminal)),
     cwd,
     foreground_cwd: cwd,
     title: statusTitle ? statusTitle : terminal.title ?? null,
     terminal_title: terminal.title ?? null,
-    label: terminal.labels?.[PANE_NAME_LABEL] || terminal.name || null,
+    label: terminal.labels?.[PANE_NAME_LABEL] || (agent ? null : terminal.name) || null,
     focused: false,
     revision: terminal.turn ?? 0,
   };
