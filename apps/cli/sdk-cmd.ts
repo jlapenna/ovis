@@ -96,7 +96,9 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const host = named ? undefined : await deps.ownHost?.();
   const resolved = resolveOvisConnection(flags, env, host);
   // a terminal of this Ovis is never handed its token, so a command run there takes it from where the server reads it
-  const ownToken = !named && resolved.token === undefined && resolved.deviceToken === undefined ? deps.ownToken?.value()?.trim() : undefined;
+  const held = !named && resolved.token === undefined && resolved.deviceToken === undefined ? deps.ownToken?.value() : undefined;
+  // as it stands: the server compares it exactly, spaces included
+  const ownToken = held?.trim() ? held : undefined;
   // the name the host's remote action log records for this command (docs/remote-audit.md)
   const connection: OvisClientHttpOptions = {
     ...resolved, ...(ownToken ? { token: ownToken } : {}), ...(caller === undefined ? {} : { client: caller }),

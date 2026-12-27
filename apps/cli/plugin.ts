@@ -87,10 +87,10 @@ if (early.kind === "help" && (words[0] === "sdk" || words[1] === "sdk" || words[
 if (early.kind === "run" && (early.command === "sdk" || early.command === "mcp")) {
   // the Ovis this command belongs to, as `ovis status` finds it, unless OVIS_URL or --url names another
   // the settings read over the environment as started, as `ovis status` reads them: a file's old name gives way only to a new name set before this run adopted the shell's old ones
-  let read: ReturnType<typeof readPluginSettings> | undefined;
-  const settings = () => read ??= readPluginSettings(startedWith, homedir());
-  const ownHost = async () => commandServer(process.env, settings, homedir());
-  const ownToken = { value: () => settings()["OVIS_TOKEN"], provedAt: (url: string) => { settleRequestedStateDir(requestedStateDir()); return provedServerAt(url); } };
+  let read: ReturnType<typeof readPluginSettings> = {};
+  // read again for each connection: `ovis sdk follow` finds a server that restarted on another port, and its token with it
+  const ownHost = async () => commandServer(process.env, () => read = readPluginSettings(startedWith, homedir()), homedir());
+  const ownToken = { value: () => read["OVIS_TOKEN"], provedAt: (url: string) => { settleRequestedStateDir(requestedStateDir()); return provedServerAt(url); } };
   await exitAfterOutput(early.command === "sdk"
     ? await (await import("./sdk-cmd.ts")).runSdkCommand(early.args, { ownHost, ownToken })
     : await runMcpCli(early.args, { ownHost, ownToken }));

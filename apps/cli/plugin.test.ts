@@ -1499,6 +1499,12 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       expect(sent.splice(0)).toEqual(signedIn("Bearer SETTINGS_TOKEN"));
       expect(sdk.out + sdk.err + mcp.out + mcp.err).not.toContain("SETTINGS_TOKEN");
 
+      // sent as the settings hold it: the server compares it exactly
+      writeFileSync(join(configDir, ".env"), `PORT=${ovis.port}\nOVIS_TOKEN=" SPACED_TOKEN"\n`);
+      await run("sdk", none, { args: LIST });
+      expect(sent.splice(0)).toEqual(signedIn("Bearer  SPACED_TOKEN"));
+      settings(ovis.port);
+
       // the caller's own credential comes first
       await run("sdk", { ...none, OVIS_TOKEN: "SHELL_TOKEN" }, { args: LIST });
       expect(sent.splice(0)).toEqual(signedIn("Bearer SHELL_TOKEN"));
@@ -1517,7 +1523,33 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       expect(JSON.parse(refused.err).error.code).toBe("host_unverified");
       expect(sent.filter((line) => !line.endsWith(" none"))).toEqual([]);
     } finally { await stray.stop(true); await ovis.stop(true); }
-  });
+  }, 20_000);
+
+  it("has a running follow read the settings again: it finds its Ovis on another port, with the token of now", async () => {
+    const sent: string[] = [];
+    const settings = (port: number | undefined, token: string) => writeFileSync(join(configDir, ".env"), `PORT=${port}\nOVIS_TOKEN=${token}\n`);
+    // an Ovis on its way down: it takes the connection and gives no answer
+    let asked = 0;
+    const leaving = Bun.listen({ hostname: "127.0.0.1", port: 0, socket: { open(socket) { asked += 1; socket.end(); }, data() {} } });
+    settings(leaving.port, "OLD_TOKEN");
+    const child = launch("sdk", { PORT: undefined, OVIS_TOKEN: undefined, OVIS_DEVICE_TOKEN: undefined, OVIS_URL: undefined }, { args: ["follow", crypto.randomUUID()] });
+    let ovis: ReturnType<typeof hostAt> | undefined;
+    try {
+      const deadline = Date.now() + 10_000;
+      while (asked === 0 && Date.now() < deadline) await Bun.sleep(25);
+      expect(asked).toBeGreaterThan(0);
+      ovis = hostAt("ovis", 0, sent);
+      const birth = readProcessBirth(process.pid);
+      if (birth.state !== "identified") throw new Error("this test has no birth");
+      mkdirSync(join(scratch, "state"), { recursive: true });
+      writeFileSync(join(scratch, "state", "server.pid"), `${process.pid}\n`);
+      writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid: process.pid, birth: birth.birth, port: ovis.port }));
+      settings(ovis.port, "NEW_TOKEN");
+      while (!sent.some((line) => line.endsWith("Bearer NEW_TOKEN")) && Date.now() < deadline) await Bun.sleep(25);
+      expect(sent.join("\n")).toContain("Bearer NEW_TOKEN");
+      expect(sent.join("\n")).not.toContain("OLD_TOKEN");
+    } finally { leaving.stop(true); child.kill(); await child.exited; await ovis?.stop(true); }
+  }, 15_000);
 
   const LIST_CALL = { name: "workspaces.list", arguments: {} };
 
