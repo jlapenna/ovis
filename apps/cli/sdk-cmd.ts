@@ -133,11 +133,12 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   }));
   let verified = false;
   let asking: Promise<boolean> | null = null;
+  const proved = () => !ownToken || deps.ownToken?.provedAt(connection.url) === true;
   const ask = (): Promise<boolean> => {
     if (asking !== null) return asking;
     const asked = bridgeAnswer(transport.baseUrl ?? connection.url, direct()).then((answer) => {
       const answered = answer !== null && typeof answer !== "string";
-      const ovis = answered && (!ownToken || deps.ownToken?.provedAt(connection.url) === true);
+      const ovis = answered && proved();
       if (asking === asked) {
         verified = ovis;
         last = answer;
@@ -149,12 +150,17 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
     return asking = asked;
   };
   const lost = () => { verified = false; asking = null; };
+  // the settings' token goes out only while the recorded server lives: one that ended since the last request is asked for again
+  const still = () => {
+    if (verified && !proved()) lost();
+    return verified;
+  };
   // answered before the client is handed out, so its first socket does not wait; no answer is no failure here: the first
   // request asks again, so a command still starts while Ovis is down
   await ask();
   const listener = {
-    now: async () => { if (!verified && !await ask()) throw unverified(); },
-    open: (path: string) => socketOnceAnswered(verified ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost, barred),
+    now: async () => { if (!still() && !await ask()) throw unverified(); },
+    open: (path: string) => socketOnceAnswered(still() ? Promise.resolve(true) : ask(), () => transport.openSocket(path), lost, barred),
     lost,
   };
   return createOvisClient({
