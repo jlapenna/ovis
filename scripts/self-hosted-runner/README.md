@@ -145,16 +145,17 @@ A job already queued keeps the machine it asked for: cancel its run and re-run i
 
 ```sh
 gh run cancel <run id>
-# Wait for the cancel without polling: every check suite of the pull request
-# sends an event when it completes, so read the run after each one.
+# Every check suite of the pull request sends an event when it completes. Read the
+# run after each one, and each minute, for an event sent before the listener was on.
 until [ "$(gh run view <run id> --json status --jq .status)" = completed ]; do
   gh event listen --resource <pull request URL> \
-    --event com.github.pull_request.check_suite.status.changed.v1 --timeout 10m >/dev/null || break
+    --event com.github.pull_request.check_suite.status.changed.v1 --timeout 1m >/dev/null || sleep 10
 done
 gh run rerun <run id>
 ```
 
-`gh event listen` covers pull requests only. A run on main has no pull request to listen to: read
+`gh event listen` needs gh 2.105.0 or newer; with an older one the loop reads the run every 10 seconds
+instead. The command covers pull requests only. A run on main has no pull request to listen to: read
 `gh run view <run id> --json status` until it says `completed` (a cancel takes seconds), then rerun it.
 
 The other jobs always run on GitHub's machines: the short ones that begin and end a run (Detect changes, Integration and browser, CI verdict), Native Windows install and Native macOS session identity, and Hook kill tests, which need Docker. So while GitHub takes no job at all, no run starts, whatever the limit.
