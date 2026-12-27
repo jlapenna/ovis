@@ -57,13 +57,13 @@ store=$(cd -P "$home/sessions" 2>/dev/null && pwd) || { store=; [ ! -e "$home/se
 now=$(date +%s) || exit 3
 uuid='[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}'
 head1() { head -n 1 "$1" | head -c 262144 | tr -d '\\000'; }
-named() { find -L "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
+named() { find "$store" -type f -name "rollout-*-$1*.jsonl" -exec ls -t {} +; }
 files= bases=
 if [ -n "$store" ]; then
   if [ "$told" != - ]; then
     files=$(named "$told") || sure=0
-    # Codex keeps an old one compressed until it writes to it again
-    [ -z "$(find -L "$store" -type f -name "rollout-*-$told*.jsonl.*" | head -n 1)" ] || sure=0
+    # Codex keeps an old one compressed until it writes to it again; one behind a link is not read, as it may be outside the store
+    [ "$(find -L "$store" -type f -name "rollout-*-$told*.jsonl*" | grep -c .)" = "$(printf '%s\\n' "$files" | grep -c .)" ] || sure=0
   fi
   todo=$files depth=0
   while [ -n "$todo" ] && [ "$depth" -lt 32 ]; do

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, spyOn } from "bun:test";
-import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, utimesSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
@@ -99,6 +99,25 @@ describe.skipIf(process.platform !== "linux")("Codex's conversation on another m
       codex = Bun.spawn(["sh", "-c", "read _", "codex", ...args], { env, stdin: "pipe" });
       expect(await fresh()).toBe(is);
     }
+  });
+
+  it("reads no rollout behind a link, which may lead outside the store, and takes none for a new one there", async () => {
+    write(A, LAMPS);
+    write(B, BREAD, { history_base: { thread_id: A } });
+    const outside = join(dir, "outside");
+    mkdirSync(outside);
+    renameSync(file(A), join(outside, `rollout-2026-12-26T11-29-32-${A}.jsonl`));
+    const blank = ["  >_ OpenAI Codex (v0.180.0)", ...foot(A)].join("\n");
+    for (const [target, at] of [[outside, join(there, "sessions", "linked")], [join(outside, `rollout-2026-12-26T11-29-32-${A}.jsonl`), file(A)]] as const) {
+      symlinkSync(target, at);
+      shown = blank;
+      expect(await codexes.look(hc, "t1")).toMatchObject({ thread: A, rollout: null, rollouts: [], fresh: false });
+      shown = screen("ok", B);
+      expect((await codexes.look(hc, "t1"))!.rollouts.map((one) => one.path)).toEqual([file(B)]);
+      rmSync(at);
+    }
+    shown = blank;
+    expect((await codexes.look(hc, "t1"))!.fresh).toBe(true);
   });
 
   it("tells whether Codex wrote a message down where it was typed: the only one since then, and the same", async () => {
