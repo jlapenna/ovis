@@ -144,13 +144,13 @@ On the maintainer PC the launchers are systemd user units (`ovis-ci-runner`, `ov
 A job already queued keeps the machine it asked for: cancel its run and re-run it once the cancel has completed.
 
 ```sh
-gh run cancel <run id>
+gh run cancel <run id> &&
 # Every check suite of the pull request sends an event when it completes. Read the
 # run after each one, and each minute, for an event sent before the listener was on.
 until [ "$(gh run view <run id> --json status --jq .status)" = completed ]; do
   gh event listen --resource <pull request URL> \
-    --event com.github.pull_request.check_suite.status.changed.v1 --timeout 1m >/dev/null || sleep 10
-done
+    --event com.github.pull_request.check_suite.status.changed.v1 --timeout 50s >/dev/null || sleep 10
+done &&
 gh run rerun <run id>
 ```
 
