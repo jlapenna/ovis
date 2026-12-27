@@ -1461,6 +1461,43 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     } finally { await stray.stop(true); await ovis.stop(true); }
   });
 
+  it("signs in with the token of its own Ovis's settings where the terminal holds none, and sends it nowhere else", async () => {
+    const sent: string[] = [];
+    const stray = hostAt("stray", 0, sent);
+    const ovis = hostAt("ovis", 0, sent);
+    const call = `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/call", params: { name: "workspaces.list", arguments: {} } })}\n`;
+    const none = { PORT: undefined, OVIS_TOKEN: undefined, OVIS_DEVICE_TOKEN: undefined, OVIS_URL: undefined };
+    const settings = (port: number | undefined) => writeFileSync(join(configDir, ".env"), `PORT=${port}\nOVIS_TOKEN=SETTINGS_TOKEN\n`);
+    const signedIn = (auth: string) => ["ovis /api/health?scope=bridge none", `ovis /api/session/passive ${auth}`];
+    try {
+      settings(ovis.port);
+      const sdk = await run("sdk", none, { args: LIST });
+      expect(sdk.exitCode, sdk.err).toBe(0);
+      expect(sent.splice(0)).toEqual(signedIn("Bearer SETTINGS_TOKEN"));
+      const mcp = await run("mcp", none, { stdin: call });
+      expect(JSON.parse(mcp.out).result.isError, mcp.out).toBeFalsy();
+      expect(sent.splice(0)).toEqual(signedIn("Bearer SETTINGS_TOKEN"));
+      expect(sdk.out + sdk.err + mcp.out + mcp.err).not.toContain("SETTINGS_TOKEN");
+
+      // the caller's own credential comes first
+      await run("sdk", { ...none, OVIS_TOKEN: "SHELL_TOKEN" }, { args: LIST });
+      expect(sent.splice(0)).toEqual(signedIn("Bearer SHELL_TOKEN"));
+      await run("sdk", { ...none, OVIS_DEVICE_TOKEN: "SHELL_DEVICE" }, { args: LIST });
+      expect(sent.splice(0)).toEqual(signedIn("Device SHELL_DEVICE"));
+
+      // a host the caller names is not sent it, even at the same address
+      await run("sdk", { ...none, OVIS_URL: ovis.url.origin }, { args: LIST });
+      await run("sdk", none, { args: [...LIST, "--url", ovis.url.origin] });
+      expect(sent.splice(0)).toEqual(["ovis /api/session/passive none", "ovis /api/session/passive none"]);
+
+      // nor is another program on the port the settings name
+      settings(stray.port);
+      const refused = await run("sdk", none, { args: LIST });
+      expect(JSON.parse(refused.err).error.code).toBe("host_unverified");
+      expect(sent.filter((line) => !line.endsWith(" none"))).toEqual([]);
+    } finally { await stray.stop(true); await ovis.stop(true); }
+  });
+
   const LIST_CALL = { name: "workspaces.list", arguments: {} };
 
   /**

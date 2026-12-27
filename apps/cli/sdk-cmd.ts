@@ -57,6 +57,8 @@ export interface SdkCommandDeps {
   readonly signal?: AbortSignal;
   /** The Ovis this command belongs to (apps/cli/plugin-port.ts commandServer), asked when neither --url nor OVIS_URL names one. */
   readonly ownHost?: () => Promise<string>;
+  /** The token in that Ovis's own settings, asked only for the host `ownHost` found and where the caller gives no credential. */
+  readonly ownToken?: () => string | undefined;
 }
 
 /** The `--restart-wait SECONDS` of a command: how long its calls wait for an Ovis that restarts, 0 for the error at once. */
@@ -72,7 +74,8 @@ export function parseRestartWait(value: string): number {
  * The client of a command. With neither --url nor OVIS_URL, its host is its own Ovis (`ownHost`, as `ovis status` finds
  * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
  * ambient host stays OVIS_URL or the loopback default. A host a command found
- * (PORT, the port a start kept, the default) is sent the environment's token only after it answered as an Ovis, asked as
+ * (PORT, the port a start kept, the default) is sent the environment's token, or else
+ * the one in its own settings (`ownToken`), only after it answered as an Ovis, asked as
  * `ovis status` asks it (bridgeHealth) with no token, no proxy and no redirect, and the requests then go to it the same
  * direct way. It is asked before the client is handed out and, while it has not answered so, again before each request
  * and each socket: a command starts with Ovis down, and its requests fail until
@@ -87,9 +90,12 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const env = deps.env ?? process.env;
   const named = flags.url !== undefined || (env["OVIS_URL"]?.trim() ?? "") !== "";
   const host = named ? undefined : await deps.ownHost?.();
+  const resolved = resolveOvisConnection(flags, env, host);
+  // a terminal of this Ovis is never handed its token, so a command run there takes it from where the server reads it
+  const ownToken = !named && resolved.token === undefined && resolved.deviceToken === undefined ? deps.ownToken?.()?.trim() : undefined;
   // the name the host's remote action log records for this command (docs/remote-audit.md)
   const connection: OvisClientHttpOptions = {
-    ...resolveOvisConnection(flags, env, host), ...(caller === undefined ? {} : { client: caller }),
+    ...resolved, ...(ownToken ? { token: ownToken } : {}), ...(caller === undefined ? {} : { client: caller }),
     ...(restartWaitMs === undefined ? {} : { restartWaitMs }),
     onRestartWait: ({ url, waitMs }) => {
       (deps.stderr ?? ((text: string) => { process.stderr.write(text); }))(

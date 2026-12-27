@@ -8,6 +8,8 @@ an Ovis host and no separate agent service.
 
 `ovis sdk` asks the address `ovis status` reports, and sends the environment's `OVIS_TOKEN` or
 `OVIS_DEVICE_TOKEN` there only after that address answers as an Ovis (`host_unverified` otherwise).
+With neither set, as in the terminals Ovis starts, it sends the `OVIS_TOKEN` of that Ovis's own settings file the same
+way. A host named by `OVIS_URL` or `--url` is never sent the settings' token.
 For any other host (for example an Ovis whose port is set only in its own service environment), set
 `OVIS_URL`, with the usual `OVIS_TOKEN` or `OVIS_DEVICE_TOKEN`, or pass `--url`. `OVIS_URL` and
 `--url` always win. A `--url` on another origin than `OVIS_URL` takes no token from the environment:
