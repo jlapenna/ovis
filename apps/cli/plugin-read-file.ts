@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { type Asked, MOST_AT_ONCE, type Told } from "../../packages/wire/read-file.ts";
+import { type Asked, type AskedChat, MOST_AT_ONCE, type Told } from "../../packages/wire/read-file.ts";
 import { env, machineProfile, origin } from "./plugin-context.ts";
 import { bridgeAnswer, health, ownerFetch, serverDoor } from "./plugin-server.ts";
 
@@ -19,12 +19,32 @@ export async function readFileCommand(args: readonly string[]): Promise<number> 
   }
 }
 
-async function readFrom({ query, range, known, skip }: Asked): Promise<number> {
+/** `ovis read-chat`: the same for what is said in one of this person's terminals. It reads that and nothing else, and for once: nobody here looks on. */
+export async function readChatCommand(): Promise<number> {
+  try {
+    const { pane, entry, n, query, skip, left } = JSON.parse(await Bun.stdin.text()) as AskedChat, asked = new URLSearchParams(query);
+    // as a part of the address `.` and `..` would lead to another one
+    if ([pane, entry].some((part) => part !== undefined && /^\.{0,2}$/.test(part)) || (n !== undefined && (entry === undefined || !Number.isSafeInteger(n) || n < 0))) throw new Error("this is no conversation");
+    if (left) return await pass(`/v1/panes/${encodeURIComponent(pane)}/chat`, { "content-type": "application/json" }, skip, JSON.stringify(left));
+    asked.set("once", "");
+    const path = ["/v1/panes", encodeURIComponent(pane), "chat", ...entry === undefined ? [] : [encodeURIComponent(entry)], ...n === undefined ? [] : [n]].join("/");
+    return await pass(`${path}?${asked}`, {}, skip);
+  } catch (error) {
+    process.stderr.write(`ovis read-chat: ${error instanceof Error ? error.message : String(error)}\n`);
+    return 3;
+  }
+}
+
+const readFrom = ({ query, range, known, skip }: Asked): Promise<number> => pass(`/v1/files?${new URLSearchParams(query)}`, { ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known } }, skip);
+
+/** Prints what the Ovis here answers. */
+async function pass(path: string, headers: Record<string, string>, skip: number, body?: string): Promise<number> {
   // one whose herdr is gone says that it is not well, and gives its files all the same
   if (!await health() && !machineProfile && await bridgeAnswer(origin) === "stranger") return await tell({ off: true });
   const token = env["OVIS_TOKEN"] ?? "";
-  const answer = await askOwn(`/v1/files?${new URLSearchParams(query)}`, {
-    headers: { "accept-encoding": "identity", ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known }, ...token !== "" && { authorization: `Bearer ${token}` } },
+  const answer = await askOwn(path, {
+    ...body !== undefined && { method: "POST", body },
+    headers: { "accept-encoding": "identity", ...headers, ...token !== "" && { authorization: `Bearer ${token}` } },
     redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (answer === null) return await tell({ off: true });

@@ -10,6 +10,7 @@ import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
 import { belongs, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
+import { ChatsThere } from "./chats-there.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 import { type Shows, type Whole, wholeIn, wordingIn } from "./whole.ts";
@@ -27,6 +28,8 @@ export interface From { conversation?: string | undefined; before?: string | und
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
+/** Once a terminal stands still for so long, all that it showed is in the record. */
+const REST_MS = 2_500;
 /** So many of them surely hold the line for messages, and what waits over it. */
 const END = 40;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
@@ -79,7 +82,11 @@ export class Chats {
   /** By pane, what was sent from here last. It is on the screen before it is in the record. */
   readonly sent = new Map<string, { text: string; at: number }>();
 
-  constructor(private readonly runtime: Runtime) {}
+  /** By pane of another machine, the conversation that its Ovis read last, and since when its terminal shows the same. */
+  readonly #read = new Map<string, { conversation: string; shows: string; since: number }>();
+
+  /** `there`: the chats of the other machine that the runtime is of, by the Ovis that runs there. */
+  constructor(private readonly runtime: Runtime, private readonly there = runtime.elsewhere && runtime.exec ? new ChatsThere(runtime.exec) : undefined) {}
 
   /** `said`: words of ours in the input. Before an action, use `fresh` to
    * bypass cached lock answers. A display ID can veto an action, and grants
@@ -281,8 +288,27 @@ export class Chats {
     return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && unsaid !== null && { unsaid: true as const }, chat: chat && { ...chat, ...checked } };
   }
 
+  /** null where the runtime is of this PC, or nobody there knows more than the terminal shows. */
+  async #readThere(pane: string, from: Omit<From, "once">): Promise<Chat | null> {
+    if (!this.there) return null;
+    const known = this.#read.get(pane);
+    let chat: Chat | null;
+    try { chat = await this.there.read(pane, { ...from }); } catch {
+      // a line that fails for a moment changes nothing of what somebody has there
+      if (known && known.conversation === from.conversation && from.after !== undefined) return { from: "record", conversation: known.conversation, entries: [], before: null, after: from.after, fresh: false };
+      return null;
+    }
+    if (chat?.from !== "record") { this.#read.delete(pane); return null; }
+    if (chat.conversation !== null) this.#read.set(pane, { shows: "", since: Date.now(), ...known, conversation: chat.conversation });
+    // what its program can be asked is asked there alone
+    const { program: _program, ...told } = chat;
+    return told;
+  }
+
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
+    const read = await this.#readThere(pane, { conversation, before, after });
+    if (read) return read;
     const { terminal, agent, unsaid, begun, held, chat: selected, ...found } = await this.find(pane), chat = found.disputed ? null : selected, end = endOf(terminal), later = this.later.get(pane);
     if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
       const evidence = await this.#agyEvidence(pane);
@@ -380,6 +406,7 @@ export class Chats {
   /** What a helper of the pane's agent says, that it started as this task; null where the agent has none of it. */
   async helper(pane: string, id: string, from: From): Promise<Chat | null> {
     this.#watch(pane);
+    if (this.there) return await this.there.read(pane, { helper: id, conversation: from.conversation, before: from.before, after: from.after });
     const { processes, chat } = await this.find(pane), record = chat?.sure && await chat.records.helper?.(chat.record, id);
     if (!chat || !record) return null;
     const { runs: _runs, ...told } = await page(chat.records, record, nameOf(record), from), task = (await this.#tasksOf(pane, processes, chat)).find((task) => task.id === id);
@@ -402,6 +429,8 @@ export class Chats {
   /** A reader overtaking this check matters only if it found something else.
    * A terminal-only action names no record: its target is the pane's process. */
   async hasLeft(pane: string, conversation?: string | null, said = "", check: { stopping?: true; program?: string | undefined } = {}): Promise<boolean> {
+    // where nobody there can tell, nothing goes into a terminal that may show another one by now
+    if (this.there && conversation) return await this.there.hasLeft(pane, { conversation, said, ...check }).catch(() => true);
     const before = this.#known.get(pane);
     // An unnamed action on an unproven pane follows the terminal's ordinary
     // path. A prior proof still protects an unnamed action from a switch.
@@ -596,6 +625,7 @@ export class Chats {
 
   /** All of one entry; null where the pane is in another conversation by now. */
   async detail(pane: string, conversation: string, entry: string, helper?: string): Promise<Detail | null> {
+    if (this.there) return await this.there.detail(pane, entry, { conversation, helper });
     const shown = await this.#shown(pane, conversation, helper);
     if (!shown) return helper === undefined ? this.#agyDisplay(pane, (records, record, name) =>
       conversation === name ? records.detail(record, entry) : Promise.resolve(null)) : null;
@@ -605,6 +635,7 @@ export class Chats {
 
   /** One picture of an entry; null where there is none, or the pane is in another conversation by now. */
   async picture(pane: string, conversation: string, entry: string, n: number, helper?: string): Promise<Picture | null> {
+    if (this.there) return await this.there.picture(pane, entry, n, { conversation, helper });
     const shown = await this.#shown(pane, conversation, helper);
     if (!shown) return helper === undefined ? this.#agyDisplay(pane, async (records, record, name) =>
       conversation === name ? await records.picture!(record, entry, n) : null) : null;
@@ -634,12 +665,19 @@ export class Chats {
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
-    for (const known of [this.#known, this.#borne, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    for (const known of [this.#known, this.#borne, this.#read, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {
         // Even a motionless terminal needs an update when the grace period ends.
         if (held && this.#pages.get(pane)?.conversation === held) return `held.${held}`;
+        const read = this.#read.get(pane);
+        if (read) {
+          // its record is there: what the terminal shows, and once more when that has come to rest, as the last words are written down after it
+          const shows = Bun.hash(agent?.steady?.(terminal) ?? terminal).toString(36), since = shows === read.shows ? read.since : Date.now();
+          Object.assign(read, { shows, since });
+          return `${read.conversation}.${shows}${Date.now() - since > REST_MS ? ".rest" : ""}`;
+        }
         if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
           const evidence = await this.#agyEvidence(pane), prior = this.#agyPages.get(pane);
           if (prior && !sameAgyDisplay(prior.evidence, evidence)) this.#agyPages.delete(pane);

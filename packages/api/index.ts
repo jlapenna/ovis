@@ -3,6 +3,7 @@ import { access as reads } from "node:fs/promises";
 import { homedir, hostname, tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import type { Context } from "../wire/context.ts";
+import { AskedLeft } from "../wire/read-file.ts";
 import { PAGE_HOST, pageHeaders } from "../wire/page.ts";
 import { Find, type Found, type Lined, Lines } from "../wire/old-lines.ts";
 import { Again, type Agents, type AgentUpdates, AlertDevice, type AlertKey, AllowsChange, Answer, COLLIE, CollieAbout, ConversationChange, AsideQuestion, type Awake, type Begun, type Branches, Change, type Changed, type Changes, type Chat, type Commands, type Conversations, type Counting, type Detail, type Entity, type Event, type Failure, type Finds, type Handed, type HeldPages, isCollie, Late, Later as Wish, type Load, LockChange, Look, Message, ModelChange, NewCollie, type Models, MOST_BYTES, Mute, Numbered, type NamedFiles, Now, type OtherPc, OWN_ANSWERS, OWN_CHROME, type Pane, type Pc, type Piece, type Pin, PinChange, type PutAway, type PutAways, type Receipt, RunAgentUpdate, Seen, Stop, type Stopped, TakeBack, Tapped, Told, type Uploaded, type Work, type Worktrees, type Writing as Written, type Viewing, type Workspace } from "../wire/v1.ts";
@@ -271,6 +272,14 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
   }
 
   /** What is said in a pane, or by a helper of its agent. */
+  /** Asked by the Ovis of another PC before it types here (chats-there.ts). */
+  async function hasLeft(request: Request, pane: string): Promise<Response> {
+    const given = AskedLeft.safeParse(await request.json().catch(() => null));
+    if (!given.success) return failure(400, "invalid", "Say which conversation");
+    const { conversation, said, program, stopping } = given.data;
+    return Response.json({ left: await chats.hasLeft(pane, conversation, said, { program, ...stopping && { stopping } }).catch(() => true) });
+  }
+
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after, helper] = ["conversation", "before", "after", "helper"].map((name) => asked.get(name) ?? undefined);
     try {
@@ -781,6 +790,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
       if (what === "changes") return use("GET") ?? changed(pane, searchParams);
       if (n !== undefined) return use("GET") ?? picture(request, pane, entry!, Number(n), searchParams);
       if (entry === "search") return use("GET") ?? search(pane, searchParams);
+      if (!what && !entry && request.method === "POST") return isForeign(request) ? failure(403, "cross_site", "Only Ovis itself asks this") : hasLeft(request, pane);
       if (!what) return use("GET") ?? chat(pane, entry, searchParams);
       if (what === "commands") return use("GET") ?? commands(pane);
       if (what === "view") return use("GET") ?? talk.views(pane).then((views) => views === null ? failure(404, "not_found", `Nobody knows where the agent in ${pane} has its line`) : Response.json(views satisfies Viewing), () => failure(503, "not_told", `What stands in ${pane} cannot be seen just now`));

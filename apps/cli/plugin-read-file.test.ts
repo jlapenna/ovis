@@ -21,9 +21,9 @@ const serve = (at: { port: number; hostname: string } | { unix: string } = { por
   } });
 };
 let port = 0;
-const exec: NonNullable<Runtime["exec"]> = async ([program, ...args]) => {
+const exec: NonNullable<Runtime["exec"]> = async ([program, ...args], input) => {
   const { HOME: _, ...env } = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(?:OVIS|HERDR|PORT$|HOST$)/.test(name)));
-  const child = Bun.spawn([program!, ...args], { env: { ...env, HOME: root, PORT: String(port), OVIS_TOKEN: token, ...more }, cwd: root, stdout: "pipe", stderr: "ignore" });
+  const child = Bun.spawn([program!, ...args], { env: { ...env, HOME: root, PORT: String(port), OVIS_TOKEN: token, ...more }, cwd: root, stdin: new Blob([input ?? ""]), stdout: "pipe", stderr: "ignore" });
   const out = Buffer.from(await new Response(child.stdout).arrayBuffer());
   return { code: await child.exited, out, cut: false };
 };
@@ -67,6 +67,19 @@ it.skipIf(process.platform === "win32")("brings a file that is longer than one a
   writeFileSync(join(shop, "film.png"), bytes);
   writeFileSync(join(shop, "page.html"), '<img src="film.png">');
   expect(await (await get({ path: "page.html", page: "" })).text()).toBe(`<img src="data:image/png;base64,${bytes.toString("base64")}">`);
+}, 60_000);
+
+it.skipIf(process.platform === "win32")("reads what is said in a terminal of another machine as the Ovis there does, and no other address", async () => {
+  const chat = async (asked: object): Promise<{ code: number | null; status?: number }> => {
+    const { code, out } = await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ query: "", skip: 0, ...asked }));
+    return code === 0 ? { code, status: (JSON.parse(out.toString().split("\n")[0]!) as { status: number }).status } : { code };
+  };
+  // this machine has no such terminal, which its Ovis says itself
+  expect(await chat({ pane: "t1" })).toEqual({ code: 0, status: 404 });
+  // nor can it say of one that it is still in a conversation
+  const { out } = await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ pane: "t1", query: "", skip: 0, left: { conversation: "c1", said: "" } }));
+  expect(out.toString().split("\n")[1]).toBe('{"left":true}');
+  expect(await Promise.all([{ pane: ".." }, { pane: "" }, { pane: "t1", entry: ".." }, { pane: "t1", n: 0 }, { pane: "t1", entry: "e", n: "../../files" }].map(chat))).toEqual(Array(5).fill({ code: 3 }));
 }, 60_000);
 
 it("knows whose the other end of its own connection is, and not of another one to that port", () => {

@@ -1,0 +1,98 @@
+import { expect, it } from "bun:test";
+import { mkdtempSync, readdirSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import type { AskedChat } from "../protocol/read-file.ts";
+import type { Chat } from "../protocol/v1.ts";
+import { createNext } from "./index.ts";
+import { Chats } from "./chats.ts";
+import type { Runtime } from "./runtime.ts";
+
+type Ran = Awaited<ReturnType<NonNullable<Runtime["exec"]>>>;
+const told = (body: string | Buffer, { status = 200, type = "application/json", more = false } = {}): Ran =>
+  ({ code: 0, out: Buffer.concat([Buffer.from(`${JSON.stringify({ status, headers: { "content-type": type }, more })}\n`), Buffer.from(body)]), cut: false });
+const failed = (code: number): Ran => ({ code, out: Buffer.alloc(0), cut: false });
+const page = (conversation: string, more: Partial<Chat> = {}): Chat => ({ from: "record", conversation, entries: [{ type: "text", id: "e1", at: null, text: "It works again." }], before: null, after: "9", fresh: true, ...more } as Chat);
+
+/** A terminal of the machine `lab`, whose Ovis answers what `answer` says. */
+function lab(answer: (asked: AskedChat, word: string) => Ran | Promise<Ran>, shows = () => "$ codex\nIt works again.") {
+  const asked: AskedChat[] = [], started: string[][] = [];
+  const runtime = {
+    kind: "herdr-core", elsewhere: "lab", history: async () => shows(), state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
+    running: async () => ({ folder: "/srv", processes: [], session: null }),
+    exec: async (argv: string[], input: string) => { const one = JSON.parse(input) as AskedChat; asked.push(one); started.push(argv); return await answer(one, argv.at(-2)!); },
+  } as unknown as Runtime;
+  return { runtime, asked, started, chats: new Chats(runtime) };
+}
+
+it("shows what the Ovis of that machine reads, and keeps nothing of it on this PC", async () => {
+  const words: string[] = [], { runtime, asked } = lab((_, word) => { words.push(word); return told(JSON.stringify(page("c1", { program: "codex" } as Partial<Chat>))); });
+  const folder = mkdtempSync(join(tmpdir(), "chats-there-"));
+  try {
+    const next = createNext(runtime, folder), before = readdirSync(folder, { recursive: true });
+    const answer = await next.fetch(new Request("http://ovis/v1/panes/t1/chat?conversation=c1&after=4"));
+    expect(await answer!.json()).toEqual(page("c1"));
+    expect([words, asked.map(({ pane, skip }) => [pane, skip]), Object.fromEntries(new URLSearchParams(asked[0]!.query))]).toEqual([["read-chat"], [["t1", 0]], { conversation: "c1", after: "4" }]);
+    expect(readdirSync(folder, { recursive: true })).toEqual(before);
+    await next.stop();
+  } finally { rmSync(folder, { recursive: true, force: true }); }
+});
+
+it("shows the terminal where no Ovis there can read it, and does not ask that again at once", async () => {
+  for (const none of [failed(127), failed(1), failed(2), { code: 0, out: Buffer.from('{"off":true}\n'), cut: false }]) {
+    const { chats, asked } = lab(() => none);
+    expect([(await chats.read("t1")).from, (await chats.read("t1")).from, asked.length]).toEqual(["screen", "screen", 1]);
+  }
+  // it answers, and knows no more than the terminal shows, or not that terminal
+  for (const no of [told(JSON.stringify(page("x", { from: "screen", conversation: null } as Partial<Chat>))), told("{}", { status: 404 })]) expect((await lab(() => no).chats.read("t1")).from).toBe("screen");
+});
+
+it("leaves what somebody reads as it is while the line fails", async () => {
+  let up = true;
+  const { chats } = lab(() => up ? told(JSON.stringify(page("c1"))) : failed(3));
+  await chats.read("t1");
+  up = false;
+  expect(await chats.read("t1", { conversation: "c1", after: "9" })).toEqual({ from: "record", conversation: "c1", entries: [], before: null, after: "9", fresh: false } as Chat);
+});
+
+it("types into a terminal only while the Ovis there says for itself that it is still in this conversation", async () => {
+  let now: () => Ran = () => told('{"left":false}');
+  const { chats, asked, started } = lab(() => now()), left = (): Promise<boolean> => chats.hasLeft("t1", "c1", "half a line", { stopping: true });
+  const answers = [await left()];
+  // an older one shows the conversation, which is no word on whether it is sure
+  for (const other of [() => told('{"left":true}'), () => told(JSON.stringify(page("c1"))), () => failed(3), () => told("<html>"), () => told("{}", { status: 502 })]) { now = other; answers.push(await left()); }
+  expect(answers).toEqual([false, true, true, true, true, true]);
+  expect(asked[0]!.left).toEqual({ conversation: "c1", said: "half a line", stopping: true });
+  expect(started.flat().join(" ")).not.toContain("half a line");
+  // two that ask at once get a look each
+  now = () => told('{"left":false}');
+  asked.length = 0;
+  await Promise.all([left(), left()]);
+  expect(asked.length).toBe(2);
+});
+
+it("answers another PC by its own check, not by what it shows", async () => {
+  const asked: unknown[] = [], chats = { hasLeft: async (...one: unknown[]) => { asked.push(one); return true; }, read: async () => page("c1") } as unknown as Chats;
+  const next = createNext({ kind: "herdr-core" } as unknown as Runtime, null, null, chats);
+  expect(await (await next.fetch(new Request("http://ovis/v1/panes/t1/chat", { method: "POST", body: JSON.stringify({ conversation: "c1", said: "ab", stopping: true }) })))!.json()).toEqual({ left: true });
+  expect(asked).toEqual([["t1", "c1", "ab", { program: undefined, stopping: true }]]);
+});
+
+it("puts together what comes in parts, and gives a picture only as one", async () => {
+  const whole = JSON.stringify(page("c1")), { chats, asked } = lab(({ skip, n }) => n === undefined ? told(whole.slice(skip, skip + 40), { more: skip + 40 < whole.length }) : told("png", { type: n === 0 ? "image/png" : "text/html" }));
+  expect(await chats.read("t1")).toEqual(page("c1"));
+  expect(asked.map(({ skip }) => skip).slice(0, 3)).toEqual([0, 40, 80]);
+  expect([await chats.picture("t1", "c1", "e1", 0), await chats.picture("t1", "c1", "e1", 1)]).toEqual([{ type: "image/png", data: Buffer.from("png").toString("base64") }, null]);
+});
+
+it("tells of something new when the terminal shows it, and once more when that rests", async () => {
+  let shows = "one";
+  const { chats } = lab(() => told(JSON.stringify(page("c1"))), () => shows), mark = async (): Promise<string | undefined> => (await chats.marks(["t1"])).get("t1");
+  await chats.read("t1");
+  const first = await mark();
+  shows = "two";
+  const second = await mark();
+  await Bun.sleep(2_600);
+  const rest = await mark();
+  expect([new Set([first, second, rest]).size, await mark()]).toEqual([3, rest]);
+});
