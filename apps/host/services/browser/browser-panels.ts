@@ -61,6 +61,8 @@ export interface OpenPanel {
   placement?: BrowserPanelPlacement | undefined;
   /** the pane whose agent asked for it, wherever it is put; none where a person did at a window */
   agentPane?: string | undefined;
+  /** the ID (`reserve`) of a page that is open already: a panel of its own, whatever others show that address */
+  id?: string | undefined;
 }
 
 export interface BrowserPanelsOptions {
@@ -127,6 +129,8 @@ export class BrowserPanels {
   private readonly path: string;
   private readonly now: () => number;
   private readonly newId: () => string;
+  /** the IDs of this PC's pages that no list names yet (`reserve`): each has its place among those it keeps */
+  private readonly reserved = new Set<string>();
   /** the file is one this release must not write: a newer Ovis's, or one it cannot read */
   private readOnly = false;
   private damaged = false;
@@ -263,6 +267,23 @@ export class BrowserPanels {
     this.recheck.unref();
   }
 
+  /** Whether this PC has as many pages as it keeps. */
+  private full(): boolean {
+    return this.list(LOCAL_MACHINE).length + this.reserved.size >= MAX_PANELS_PER_PC;
+  }
+
+  /** A place for a page of this PC that no list is to name yet, by the ID its panel will have: `open` takes it, or `release` gives it up. */
+  reserve(): string {
+    if (this.full()) throw new BrowserPanelRefused("browser_panels_full");
+    const id = this.newId();
+    this.reserved.add(id);
+    return id;
+  }
+
+  release(id: string): void {
+    this.reserved.delete(id);
+  }
+
   /** Ends what this keeps waiting, with the server. */
   stop(): void {
     clearTimeout(this.recheck);
@@ -275,7 +296,7 @@ export class BrowserPanels {
    * or the window where this PC lists its origin. `profile` asks for the page only as that profile's: another is
    * refused, as `viewer` is for a site this PC does not list. Every refusal leaves what is kept as it was.
    */
-  async open({ machineId, paneId, url: given, profile, placement, agentPane }: OpenPanel): Promise<BrowserPanel> {
+  async open({ machineId, paneId, url: given, profile, placement, agentPane, id }: OpenPanel): Promise<BrowserPanel> {
     const url = browserPanelUrl(given);
     if (url === null) throw new BrowserPanelRefused("browser_not_web");
     const drawn = this.drawnBy(url);
@@ -286,11 +307,12 @@ export class BrowserPanels {
     const found = await this.owner(machine, paneId);
     const { ahead } = found;
     const owner: KeptOwner = { ...found.owner, ...(placement === undefined ? {} : { placement }) };
-    let panel = [...this.panels.values()].find((kept) => kept.machine_id === machineId && kept.url === url);
+    let panel = [...this.panels.values()].find((kept) => id === undefined ? kept.machine_id === machineId && kept.url === url : kept.id === id);
     if (panel === undefined) {
-      if (this.list(machineId).length >= MAX_PANELS_PER_PC) throw new BrowserPanelRefused("browser_panels_full");
-      panel = { id: this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
+      if (id === undefined && this.full()) throw new BrowserPanelRefused("browser_panels_full");
+      panel = { id: id ?? this.newId(), machine_id: machineId, url, ...drawn, owners: [], opened_at: this.now() };
       this.panels.set(panel.id, panel);
+      this.release(panel.id);
     }
     this.listed.add(machineId);
     const by = agentPane === undefined ? undefined : this.agentIn(agentPane);

@@ -3,10 +3,11 @@ import { join } from "node:path";
 import { Event, type Pane } from "../protocol/v1.ts";
 import { arrange, stateOf } from "./core.ts";
 import { appLayout as layoutOf, ownLayout } from "./core-layout.ts";
-import { createNext } from "./index.ts";
+import { Chats } from "./chats.ts";
+import { createNext, type Host } from "./index.ts";
 import { List } from "./list.ts";
 import { Pulls } from "./pulls.ts";
-import type { Rests } from "./rests.ts";
+import { Rests } from "./rests.ts";
 import { type Found, Homes, type Reading, type Runtime, type State } from "./runtime.ts";
 
 const reading: Reading = {
@@ -39,6 +40,25 @@ it("keeps the list while the runtime does not answer, and says so", async () => 
   await list.refresh();
   expect(events[4]).toMatchObject({ put: [{ kind: "pc", problem: null }, { kind: "workspace", panes: [] }], gone: ["pane:p"] });
   end();
+});
+
+it("asks how its agents are while it still looks for the chat that is open, and not only after that", async () => {
+  const { promise: asked, resolve } = Promise.withResolvers<void>();
+  using _rests = spyOn(Rests.prototype, "of").mockImplementation(async (panes) => { resolve(); return [...panes]; });
+  // it is found only once they were asked: one after the other this would never end
+  using _marks = spyOn(Chats.prototype, "marks").mockImplementation(async () => { await asked; return new Map([["p", "chat"]]); });
+  const list = new List(fake({ reading }), "desk");
+  await list.refresh();
+  expect(list.all()).toMatchObject({ entities: expect.arrayContaining([expect.objectContaining({ kind: "pane", id: "p", chat: "chat" })]) });
+});
+
+it("takes a chat that was opened for no change of what its agent does, where its record tells its turns", async () => {
+  const seen: (string | undefined)[] = [];
+  using _rests = spyOn(Rests.prototype, "of").mockImplementation(async (panes, marks) => { seen.push(marks.get("p")); return [...panes]; });
+  using _marks = spyOn(Chats.prototype, "marks").mockResolvedValue(new Map());
+  using _selection = spyOn(Chats.prototype, "selection").mockReturnValue("c1");
+  for (const id of ["omo", "claude"]) await new List(fake({ reading: { ...reading, panes: [{ ...reading.panes[0]!, agent: { id, name: id } }] } }), "desk").refresh();
+  expect(seen).toEqual(["1", "1 c1"]);
 });
 
 it("asks for no pull requests where somebody turned them off", async () => {
@@ -105,6 +125,30 @@ it("tells a late word that an agent's work was seen from one about its last work
   held.reading = now(9);
   await list.refresh();
   expect([await list.seen("p", 5), await list.seen("p", 9)]).toEqual([false, true]);
+});
+
+it("shows an agent that handed a page over as one that waits, whatever its turn does, until it has that back", async () => {
+  const works = { ...reading, panes: [{ ...reading.panes[0]!, since: 3 }] }, now: { reading: Reading | null } = { reading: works }, handed = { at: 7, reason: "Check it, then press Apply" };
+  let waits = true;
+  const runtime: Runtime = { ...fake(now), state: async () => null, screen: async () => "", history: async () => "", running: async () => ({ folder: "/", session: null, processes: [] }) };
+  const list = new List(runtime, "desk", 1_000, undefined, undefined, undefined, null, () => waits ? { handed } : {}), events: Event[] = [];
+  const end = await list.listen((event) => events.push(event)), shown = () => (list.all() as Event & { type: "all" }).entities.find(({ kind }) => kind === "pane") as Pane;
+  const is = (more: Partial<Found>): Promise<void> => { now.reading = { ...works, panes: [{ ...works.panes[0]!, ...more }], marks: new Map([["p", JSON.stringify(more)]]) }; return list.refresh(); };
+  expect(shown()).toMatchObject({ status: "blocked", since: 7, handed });
+  // whoever writes to it is told how it is
+  expect(list.pane("p")?.status).toBe("working");
+  // its turn ends, and nobody hears that it has finished
+  await is({ status: "done", since: 9, failed: true });
+  expect([events.length, list.pane("p")?.status, shown().status, shown().failed]).toEqual([1, "done", "blocked", undefined]);
+  // what it asks on its screen as well it asks since then
+  await is({ status: "blocked", since: 12 });
+  expect(shown()).toMatchObject({ status: "blocked", since: 12, handed });
+  await is({ status: "done", since: 9 });
+  // it has the page back while the runtime does not answer
+  [now.reading, waits] = [null, false];
+  await list.refresh();
+  expect([shown().status, shown().since, shown().handed]).toEqual(["done", 9, undefined]);
+  end();
 });
 
 it("shows the question of an agent that has just started, while the runtime does not know yet that it waits", async () => {
@@ -237,6 +281,26 @@ it("ends the stream with the right to read it", async () => {
   endRight();
   expect(await reader.read()).toEqual({ done: true, value: undefined });
   expect(released).toBe(true);
+});
+
+it("tells everybody that a person has a page whose pane is gone, and what it is only to who asks for that", async () => {
+  const page = { id: "bp_1", pane: "w9:p9", url: "https://example.com/account", title: "My account" }, left = [page];
+  const pages = { of: () => null, left: () => left, listen: () => {}, size: async () => {}, does: async () => undefined };
+  const host = { usage: () => false, hidden: () => null, order: () => [], kept: [], run: () => undefined, access: () => "all", finish: () => undefined, muted: () => false, mute() {}, typed() {}, seen() {}, server: () => undefined, others: () => [], ask: async () => new Response(), pages } as unknown as Host;
+  const next = createNext(fake({ reading }), null, host), told = async (types: boolean): Promise<string> => {
+    const reader = (await next.fetch(new Request("http://pc/v1/events"), undefined, null, types))!.body!.getReader(), first = new TextDecoder().decode((await reader.read()).value);
+    await reader.cancel();
+    return first;
+  };
+  for (const types of [true, false]) {
+    const first = await told(types);
+    expect(first).toContain('"browses":true,"pages":[{"id":"bp_1","pane":"w9:p9"}]');
+    expect(first).not.toMatch(/example\.com|My account/);
+  }
+  const ask = async (method: string) => { const answer = (await next.fetch(new Request("http://pc/v1/pages", { method })))!; return [answer.status, answer.ok && await answer.json()]; };
+  expect([await ask("POST"), await ask("GET")]).toEqual([[200, { pages: [{ id: "bp_1", url: page.url, title: page.title }] }], [405, false]]);
+  left.length = 0;
+  expect(await told(true)).not.toContain('"pages"');
 });
 
 it("tells a device that may only look that it is one", async () => {
@@ -372,4 +436,40 @@ it("takes an agent that says its commands still run as one at work in the backgr
   };
   expect(read("claude-code", "2 shells still running")).toEqual({ status: "working", background: true });
   for (const said of [read("claude-code"), read("claude-code", "Fixing the login"), read("codex", "2 shells still running")]) expect(said).toEqual({ status: "working", since: 5 });
+});
+
+it("tells how far an agent is with its plan, also while the runtime does not answer, and that it has none any more", async () => {
+  const now: { reading: Reading | null } = { reading };
+  let plan: Pane["plan"] = { done: 1, total: 3, current: "Write the test" };
+  const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, () => ({ plan })), told: unknown[] = [];
+  const end = await list.listen((event) => { if (event.type === "change") told.push(...event.put.flatMap((entity) => entity.kind === "pane" ? [entity.plan] : [])); });
+  expect(list.pane("p")?.plan).toEqual({ done: 1, total: 3, current: "Write the test" });
+  now.reading = null;
+  plan = { done: 2, total: 3 };
+  await list.refresh();
+  now.reading = reading;
+  plan = undefined;
+  await list.refresh();
+  expect(told).toEqual([{ done: 2, total: 3 }, undefined]);
+  end();
+});
+
+it("tells how much of a context is left in steps of one percent, also while the runtime does not answer, and that nobody knows it any more", async () => {
+  const now: { reading: Reading | null } = { reading };
+  let context: Pane["context"] = { used: 76_100, window: 200_000 };
+  const list = new List(fake(now), "desk", 1_000, undefined, undefined, undefined, null, () => ({ context })), told: unknown[] = [];
+  const end = await list.listen((event) => { if (event.type === "change") told.push(...event.put.flatMap((entity) => entity.kind === "pane" ? [entity.context] : [])); });
+  expect(list.pane("p")?.context).toEqual({ used: 76_000, window: 200_000 });
+  // of a few words more nobody hears, nor of the same again
+  for (const used of [76_400, 76_900, 76_900, 77_100]) { context = { used, window: 200_000 }; await list.refresh(); }
+  expect(told).toEqual([{ used: 78_000, window: 200_000 }]);
+  now.reading = null;
+  context = { used: 90_000, window: 200_000 };
+  await list.refresh();
+  now.reading = reading;
+  context = undefined;
+  await list.refresh();
+  expect(told.slice(1)).toEqual([{ used: 90_000, window: 200_000 }, undefined]);
+  expect(Object.keys(JSON.parse(JSON.stringify(list.pane("p"))) as object)).not.toContain("context");
+  end();
 });

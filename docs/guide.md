@@ -4,6 +4,28 @@
 
 Install, connect and use Ovis on your desktop and phone.
 
+## The new screens in 0.6
+
+Open the same PC address, bookmark or home screen icon as before. A new install starts with
+**New work** and **Install an agent** in the list. On a PC you can also choose **Connect your phone**:
+it shows a QR code where this PC has an address that a phone can open or its relay is on (in a
+browser on another device that is not paired yet, choose **Get a pairing code** first). Where it has
+neither, it offers to [turn on the Ovis relay](#through-the-ovis-relay), and **Use Tailscale or Wi-Fi
+instead** leads through the steps for Tailscale.
+If you updated from 0.5.19 in an open tab, finish typing and choose **Reload app** when the update
+is ready. Other tabs keep their current page until you reload them.
+
+Bookmarks, alerts and addresses that begin with `/next` lead to the same place as before. Message
+drafts, terminal input lines, settings and the alert subscription carry over at the same address. A
+message that was still queued in 0.5.19 stays there so it cannot be sent twice. If a built-in theme is
+unavailable, the new screens use Codex and keep your earlier choice.
+
+For a few things the earlier page still opens for a moment: **Other settings** in Settings, a prefilled
+form, a specific settings row and a file in a separate tab. Closing the settings brings you back, and so
+does loading the page again when you came from the new screens. A link or bookmark of such a page opens
+it again when you reload it; open the address without the rest of the link to get to the new screens.
+The screenshots below show the earlier screens.
+
 ## A look around
 
 <table>
@@ -327,7 +349,7 @@ Only providers with a sign-in, or with another tool's record of one (below), are
 
 A phone reaches the app on this PC in one of two ways. The **Ovis relay** needs nothing set up on your network: turn it on and scan a QR code, signing in on the PC and the phone first where it asks for that. **Tailscale** keeps everything inside your own network, with an HTTPS address for this PC. Either way the app installs on the phone's home screen and gets push alerts. With the relay on, the iPhone and Android apps also connect straight to this PC on the same Wi-Fi or over Tailscale, and use the relay only when neither answers ([Which way the app connects](#which-way-the-app-connects)).
 
-On an iPhone or iPad the app needs iOS 16 or later (Safari 16 or later on a Mac), and push alerts need iOS 16.4 or later.
+On an iPhone or iPad the app needs iOS 16.4 or later (Safari 16.4 or later on a Mac).
 
 **The iPhone and Android apps open on three tabs: Ovis relay, Tailscale and SSH.** **Ovis relay** holds the sign-in, one button for each sign-in the account service offers (GitHub, Google, Apple). There is nothing to create first: the first sign-in makes your account ([Through an account](#through-an-account)). **Tailscale** takes the PC's Tailscale address and offers **Scan a QR code** (the one on the PC's screen) where the app can scan. **SSH** takes `user@host` for the app's own SSH setup, and **Add by address** a PC's `https://` address.
 
@@ -811,6 +833,7 @@ The `HERDR_WEB_*` names these settings had before Ovis took its name (`HERDR_WEB
 | `OVIS_RELAY_APP_URL` | `https://app.ovis.sh` | The address the relay's QR codes open on a phone: an `https://` address with no path. Set it when you [host the app yourself](#running-your-own-relay). A value that is not such an address keeps the server from starting |
 | `OVIS_STATE_DIR` | `~/.config/ovis` | Push keys, device subscriptions, PC registrations, update builds and the relay identity |
 | `OVIS_AUTO_UPDATE` | `0` | `1` installs new releases without asking |
+| `OVIS_NEW_FIRST` | unset (new screens) | Set `0` to open the earlier page at the root of this PC. The new screens at `/next` then do not open while the PC is off. It goes together with that page. |
 | `OVIS_UPDATE_CHANNEL` | unset (`stable`) | `beta` also offers the [beta builds](#beta-builds) made from main; `stable` turns them off whatever the state dir's `update-channel` file says |
 | `OVIS_CODEX_APP_SERVER` | unset (off) | Set to `1` on the Ovis host to use a private app server for supported new Codex launches on local herdr-core on Linux and macOS. This lets Chat send turns and answer approvals directly, and finish `$skill`, `/review`, `/rename`, `/goal`, `/status`, `/usage`, `/mcp` and `/skills` without the terminal. Codex's own remote control (`/rc`) is unavailable in these panes. |
 | `OVIS_CODEX_THREAD_ID` | unset (on) | Set to `0` before the first local Codex launch to skip [automatic thread ID setup](sdk-sessions.md#identify-a-local-codex-conversation). It leaves an ID already on the status line in place. |

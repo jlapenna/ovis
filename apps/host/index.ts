@@ -6,7 +6,7 @@ import { ProfileFolderError, profileFolderRefusal } from "./platform/profile-mar
 import { refuseStart, tellRefusal } from "./platform/start-refusal.ts";
 import { holdForLife, OwnerGuardBusy } from "./platform/owner-guard.ts";
 import { fleetPreview } from "./platform/preview.ts";
-import { createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
+import { askTarget, createCore, serverPorts, StoppedSessions, type SocketData } from "./core/index.ts";
 import { ClientConnectionLog } from "./routes/client-connection-log.ts";
 import { RequestLog } from "./routes/request-log.ts";
 import { framedSites } from "./routes/static.ts";
@@ -38,6 +38,7 @@ import { SeenStore } from "./services/notify/seen.ts";
 import { BrowserControls } from "./services/browser/browser-control.ts";
 import { BrowserPanels } from "./services/browser/browser-panels.ts";
 import { AGENT_BROWSER_DIR, AgentBrowser } from "./services/browser/headless-page.ts";
+import { nextPages } from "./services/browser/next-pages.ts";
 import type { SeenFinish } from "../../packages/protocol/seen.ts";
 import { TailnetIdentitySource } from "./services/access/tailscale.ts";
 import { SHELL_AGENTS, ShellAgentLocator } from "./agents/shell-agents.ts";
@@ -62,7 +63,7 @@ import { herdrCoreFacts, rediscoverHc } from "./herdr-core/discovery.ts";
 import { HC_RELEASE, hcInstallTarget, installHc } from "./herdr-core/install.ts";
 import { userHome } from "../../packages/protocol/user-home.ts";
 import { LOCAL_MACHINE, paneStorageId, type RuntimeFallback } from "../../packages/protocol/machines.ts";
-import { sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
+import { lastPressOf, sharedPreferencesBody } from "../../packages/protocol/preferences.ts";
 import { paneAlertsMuted } from "../../packages/protocol/notify-policy.ts";
 import { defaultStateDir } from "./services/notify/push.ts";
 import { mergeSiblingState, recordedLegacyCredential, siblingStateDir } from "./services/state-merge.ts";
@@ -102,7 +103,9 @@ import { installAgentSkills } from "./services/agent-skills.ts";
 import { loopbackRelay, registerBridge, relayTarget } from "./services/machines/bridge.ts";
 import { PiSessionReader } from "./agents/pi/pi-session-metadata.ts";
 import { herdrConfigPath } from "../../packages/hc/config-file.ts";
+import { hasGit } from "../../packages/hc/git.ts";
 import { HerdrSidebarConfig, snapshotWithoutHiddenTokens } from "./herdr-host/herdr-sidebar.ts";
+import { readHerdrUi } from "./herdr-host/herdr-ui.ts";
 import { closeCodexDaemonSources } from "./agents/codex/codex-daemon.ts";
 import { defaultCodexHome } from "./agents/codex/codex-home.ts";
 import { holdOpenCodeNative } from "./panes/opencode-native.ts";
@@ -110,9 +113,9 @@ import { holdCommandHistory } from "./agents/claude/claude-command-history.ts";
 import { holdFilePool } from "./platform/file-pool.ts";
 import { alertAccess, choicesOf, deviceOf, wishesOf } from "./routes/next-routes.ts";
 import { handleRequest, type RequestServices, type ServerContext } from "./routes/dispatch.ts";
-import { type OpenTunnel, openTunnel } from "./routes/tunnel.ts";
 import type { ServerOptions } from "./routes/server-options.ts";
 import { catalogLocate, startSideQuestions } from "./panes/side-question.ts";
+import { proving } from "./panes/next-held.ts";
 import { lanHttpsCertificate, lanHttpsConfig, privateLanAddresses, privateLanPeer } from "./services/access/lan-https.ts";
 
 export const SUBMIT_DELAY_MS = 120;
@@ -561,12 +564,15 @@ export function createServer(
   const shownSnapshot = <S extends SessionSnapshot>(snapshot: S): S => options.bridgeOnly ? snapshot : snapshotWithoutHiddenTokens(herdrSidebar.get(), snapshot);
   const browserSnapshot = options.profile === "machine" ? <S extends SessionSnapshot>(snapshot: S): S => machineSnapshot(shownSnapshot(snapshot)) : shownSnapshot;
   const carry = (pc: string, from: string, to: string): void => { try { carryPin(preferences, pc, from, to); } catch (error) { console.warn(`preferences: could not carry the pin of ${from} to ${to}:`, error); } };
-  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), answersAlone: (id) => tunnel?.knows(id) === true, seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
+  /** made below, once there are panels: the core asks it which agents wait for their person in a page */
+  let browserControls: BrowserControls | null = null;
+  const core = createCore({ shellAgents, options: { ...options, codexServers, stateDir, openCodeState, orderSequence, ...(options.profile === "machine" ? { herdrFailure: machineFailure } : {}), serverId: () => ovisRelay.serverId(), seenMoved: (from, to, renumber) => { carry(LOCAL_MACHINE, from, to); void seen.moved(LOCAL_MACHINE, from, to, renumber).catch((error) => console.warn("seen: could not carry local reads:", error)); },
     hookContextOf: (paneId, kind) => approvals.contextOf(paneId, kind),
     observeHookAgent: (paneId, kind) => approvals.observeContextAgent(paneId, kind),
     resetLocalPaneBindings: () => { approvals.forgetPanes(); codexServers.forgetPanes(); },
     paneVacated: (paneId) => { approvals.forget(paneId); codexServers.forget(paneId); },
     giveWay: (paneId) => next?.giveWay(paneId) ?? Promise.resolve(false),
+    handedOver: (paneId) => browserControls?.askedBy(paneId)?.reason,
   }, devices, preferences, usage, usageLogin, browserSnapshot, TYPED_SETTLE_MS, KEY_SETTLE_MS, SUBMIT_DEADLINE_MS, SUBMIT_DELAY_MS, DRAFT_CLEAR_WAIT_MS, DRAFT_CLEAR_POLL_MS });
   const { machines, collector, queueFirstMessage, push } = core;
   const seen = new SeenStore(stateDir, (pc, epoch) => machines?.finishEnded(pc, epoch) ?? false);
@@ -699,9 +705,12 @@ export function createServer(
   // an agent's control of a panel's page goes with its pane and the panel (BrowserControls.observe); its page is a tab
   // of the agent's browser, on the agent profile kept in this server's state folder, which the agent may also reach by
   // the DevTools Protocol on a loopback port of its own (agent-cdp-server.ts)
-  const browserControls = browserPanels && machines
-    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot, openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
-      toolConnected: () => options.telemetry?.host.count("browser_agent_tool") }) : null;
+  browserControls = browserPanels && machines
+    ? new BrowserControls({ panels: browserPanels, machines: () => machines.list(), localSnapshot: core.passiveSnapshot,
+      conversation: (roster, pane) => askTarget(roster, pane).then((target) => target?.conversation ?? null, () => null), openPage: new AgentBrowser(join(stateDir, AGENT_BROWSER_DIR)).openPage, cdp: true,
+      toolConnected: () => options.telemetry?.host.count("browser_agent_tool"),
+      lastPress: () => lastPressOf(preferences.get().settings),
+      asks: core.handedChanged }) : null;
   if (browserPanels) machines?.subscribe((event) => {
     if (event.type !== "machines") return;
     browserPanels.observe(event.machines);
@@ -713,16 +722,17 @@ export function createServer(
   // what a restart of the runtime stops is recorded from the first roster on, so it can be offered after the next one
   const stoppedSessions = new StoppedSessions(serverPorts(stateDir, core));
   stoppedSessions.start();
-  let tunnel: OpenTunnel | null = null;
   const services: RequestServices = {
-    get tunnel() { return tunnel; },
     next: next = nextOvis(stateDir, {
+      proving,
       usage() {
         const { showUsage } = preferences.get().settings;
         return typeof showUsage === "boolean" ? showUsage : null;
       },
       pulls: () => preferences.get().settings.showPullRequests !== false,
+      git: hasGit,
       settings: () => nextSettings(preferences.get().settings),
+      onlyMarks: () => !readHerdrUi(options.herdrConfigPath).copy_on_select,
       hidden() {
         const skipped = skippedAccounts();
         return removedReadable ? skipped : null;
@@ -747,7 +757,16 @@ export function createServer(
       ...options.telemetry ? { counts: nextCounts(options.telemetry, (visit) => core.countVisit(undefined, visit)) } : {},
       finish: (pane) => core.workers.alertOf(pane),
       starter: (pane) => core.started.starterOf(pane),
+      context(pane) {
+        const context = core.contextOf(pane);
+        return context?.window ? { used: context.used, window: context.window } : undefined;
+      },
+      plan(pane) {
+        const { done, total, current } = core.planOf(pane) ?? { done: 0, total: 0, current: null };
+        return total > 0 ? { done, total, ...current && { current } } : undefined;
+      },
       page: (pane) => browserControls?.drivenBy(pane) ?? browserPanels?.openedByAgent(pane),
+      ...browserControls ? { pages: nextPages(browserControls), handed: (pane) => browserControls.askedBy(pane) } : {},
       typed: core.personTyped,
       seen: (pane) => { core.workers.seen(pane); },
       asks,
@@ -800,9 +819,6 @@ export function createServer(
     drop: (endpoint) => { newAlerts.drop(endpoint); },
   });
   ovisRelay.resume(services, server.port ?? DEFAULT_PORT);
-  if (options.profile !== "machine" && !options.bridgeOnly) tunnel = openTunnel(stateDir, devices, { services, port: server.port }, () => ovisRelay.serverId(), handleRequest, { websocket: core.websocket, maxRequestBodySize: BUN_BODY_CEILING }, process.env,
-    { known: (id) => machines?.kindOf(id) !== undefined, back: (id) => { machines?.wayBack(id); } });
-  if (machines) machines.ways = tunnel;
   accountMove?.resume();
   accountMailbox.start();
 
@@ -890,13 +906,12 @@ export function createServer(
       useTerminalCommandDeps(null);
       stopRelayAccountWatch?.();
       recoverySocket?.stop();
-      const parted = tunnel?.stop();
       for (const listener of lanListeners) void listener.stop(true);
       releaseFilePool();
       releaseCommandHistory();
       requestLog.close();
       auditLog.close();
-      return Promise.all([stopped, parted]).then(() => undefined);
+      return stopped;
     },
   };
 }

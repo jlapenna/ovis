@@ -5,7 +5,7 @@ import { SETTINGS_LIST } from "../../../../packages/protocol/telemetry-notice.ts
 import { countedSetting, settingsOfList, TELEMETRY_SETTING_NAMES, type TelemetrySettingName } from "../../../../packages/protocol/telemetry-settings.ts";
 import { CLAUDE_EFFORTS, CLAUDE_LAUNCH_MODES, CODEX_EFFORTS, CODEX_LAUNCH_MODES } from "./agentLaunchMode.ts";
 import { RENDERER_CHOICES } from "../../../../packages/terminal/ghostty/rendererPick.ts";
-import { LANGUAGE_SETTINGS } from "./i18n/language.ts";
+import { LANGUAGE_SETTINGS } from "../../../../next/bridge/lib/i18n/language.ts";
 import { CHAT_WIDTHS, DEFAULT_SETTINGS, TERMINAL_DISPLAY_MODES, WORKING_STYLES, type Settings } from "./settings-model.ts";
 import { sanitizeSettings } from "./settings-sanitize.ts";
 import { chatFontSize, defaultTerminalFontSize, defaultTerminalLineHeight, uiFontSize } from "./settings.ts";
@@ -115,6 +115,10 @@ describe("which settings are told as changed", () => {
     expect(changed({ sidebarFilter: true, alertsOn: false })).toEqual({ sidebarFilter: null, alertsOn: null });
   });
 
+  test("the status signs that only the new screens have are told for whatever stands beside them", () => {
+    for (const statusIndicators of ["classic", "dots"] as const) for (const ownSigns of ["herdr", "earlier"] as const) expect(changedSettings({ ...DEFAULT_SETTINGS, statusIndicators }, { touch: false, narrow: false, smallTerminal: false, core: false, ownSigns })).toEqual({ statusIndicators: ownSigns });
+  });
+
   test("nothing a person typed, no name and no PC leaves as a word", () => {
     const secret = "Kim-secret-9000";
     const told = changed({
@@ -142,7 +146,8 @@ describe("which settings are told as changed", () => {
       }
     }
     for (const name of ["theme", "statusIndicators", "sidebarLists", "agentOrder", "defaultView", "alertDone", "usageSort", ...Object.keys(plain)] as (TelemetrySettingName & keyof Settings)[]) {
-      for (const word of countedSetting(name).words ?? []) expect([name, sanitizeSettings({ [name]: word })[name] as unknown]).toEqual([name, word]);
+      // "Herdr app" and "Earlier Ovis" stand in a key of their own, which older apps leave alone
+      for (const word of (countedSetting(name).words ?? []).filter((word) => name !== "statusIndicators" || !["herdr", "earlier"].includes(word))) expect([name, sanitizeSettings({ [name]: word })[name] as unknown]).toEqual([name, word]);
     }
   });
 });

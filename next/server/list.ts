@@ -1,3 +1,5 @@
+import { agentOf } from "../agents/index.ts";
+import { inSteps } from "../protocol/context.ts";
 import { panesIn } from "../protocol/shape.ts";
 import { type Entity, type Event, keyOf, type Pane, type Pc, type Question, type Status, type Tab } from "../protocol/v1.ts";
 import { Refusal } from "./ask.ts";
@@ -15,12 +17,16 @@ const EXPECTED_MS = 10_000;
 /** So long after a question was seen last, that it is gone says that it was answered just now. */
 const ANSWERED_MS = 3_000;
 
+/** An agent that handed a page over waits for a person as one that asks on its screen does, and longer than its turn may last. */
+const waiting = (entity: Entity): Entity => entity.kind !== "pane" || !entity.handed || entity.status === "blocked" ? entity : { ...entity, status: "blocked", since: entity.handed.at, background: undefined, failed: undefined };
+
 /**
  * What this PC shows, kept as entities and told as changes. The runtime is asked again and again while somebody listens,
  * and never otherwise: that is one way for both runtimes, and no change can be missed.
  */
 export class List {
-  #entities = new Map<string, { entity: Entity; json: string }>();
+  /** Each as it is, and as it is told. */
+  #entities = new Map<string, { entity: Entity; told: Entity; json: string }>();
   #listeners = new Set<(event: Event) => void>();
   /** So many of those who are told have the accounts shown. */
   #wantLimits = 0;
@@ -42,7 +48,7 @@ export class List {
   /** By pane, until when it is looked at because something was typed into it. */
   #expected = new Map<string, number>();
 
-  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "page"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings"> = () => ({}), private readonly asksPulls: () => boolean = () => true) {
+  constructor(private readonly runtime: Runtime, name: string, private readonly everyMs = 1_000, private readonly chats = new Chats(runtime), private readonly questions = new Questions(runtime, chats), private readonly rests = new Rests(runtime, chats), private readonly limits: Limits | null = null, private readonly known: (pane: string) => Pick<Pane, "quiet" | "finish" | "parent" | "context" | "plan" | "page" | "handed"> = () => ({}), private readonly told: () => Pick<Pc, "run" | "server" | "others" | "usage" | "stopped" | "settings" | "only_marks" | "browses" | "pages"> = () => ({}), private readonly asksPulls: () => boolean = () => true) {
     this.#pulls = new Pulls(chats);
     this.#called = new Called(chats);
     this.#pc = { kind: "pc", name, runtime: runtime.kind, version: null, problem: null, workspaces: [], looks: true };
@@ -77,13 +83,13 @@ export class List {
 
   all(): Event & { type: "all" } {
     // what the host says does not wait for the runtime to be read
-    return { type: "all", entities: [...this.#entities.values()].map(({ entity }) => entity.kind === "pc" ? { ...entity, ...this.told() } : entity) };
+    return { type: "all", entities: [...this.#entities.values()].map(({ told }) => told.kind === "pc" ? { ...told, ...this.told() } : told) };
   }
 
   /** The same while somebody waits for the first reading, which may only take its time: what was known, and at least the other PCs. */
   late(): Event {
     const { problem } = this.#pc;
-    return { type: "all", entities: [{ ...this.#pc, ...problem === null ? { problem: "no answer yet", reads: true } : {}, ...this.told() }, ...[...this.#entities.values()].map(({ entity }) => entity).filter(({ kind }) => kind !== "pc")] };
+    return { type: "all", entities: [{ ...this.#pc, ...problem === null ? { problem: "no answer yet", reads: true } : {}, ...this.told() }, ...[...this.#entities.values()].map(({ told }) => told).filter(({ kind }) => kind !== "pc")] };
   }
 
   /**
@@ -131,22 +137,36 @@ export class List {
     this.#watching = false;
   }
 
+  /** What the host knows of a pane, its context in steps: the tokens themselves are others with each word an agent says. */
+  #hears(pane: string): ReturnType<List["known"]> {
+    const { context, ...known } = this.known(pane);
+    return { ...known, context: context && inSteps(context) };
+  }
+
   async #read(): Promise<void> {
     try {
-      const { version, workspaces, tabs, panes: found, marks, logout, lost } = await this.runtime.read();
-      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(this.#names.of(found, tabs), this.runtime.elsewhere ? new Map() : this.#names.bare, marks), marks).then((panes) => this.rests.of(panes, marks)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
-      this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, ...this.told() };
+      const { version, workspaces, tabs, panes: found, marks, logout, lost, front } = await this.runtime.read();
+      // The conversations that the last reading found: to look for them first would hold up the list, and a page that was just opened waits for it to name the agent
+      const named = this.#names.of(found, tabs), bare = new Map<string, string>(), turns = new Map(marks);
+      for (const { id, status, agent } of named) {
+        const selection = this.chats.selection(id), terminal = this.#names.bare.get(id);
+        // one whose record tells its turns follows its conversation itself: that its chat was opened is no change of what it does
+        if (selection && !(agent && agentOf(agent.id)?.activity)) turns.set(id, `${marks.get(id) ?? status} ${selection}`);
+        if (!this.runtime.elsewhere && terminal !== undefined) bare.set(id, `${terminal} ${selection}`);
+      }
+      const [placed, rested, chats] = await Promise.all([this.runtime.elsewhere ? workspaces.map((workspace) => ({ ...workspace, worktrees: undefined })) : this.#repos.place(workspaces), this.#ask(this.#called.of(named, bare, turns), marks).then((panes) => this.rests.of(panes, turns)), this.chats.marks(found.map(({ id }) => id))]), first = this.#pc.version === null;
+      this.#pc = { ...this.#pc, version, problem: null, off: undefined, workspaces: workspaces.map(({ id }) => id), logout, lost, front, ...this.told() };
       const here = new Set(found.map(({ id }) => id));
       // herdr tells of a closed tab, not of its panes: the host may still name one that ended with it
       const known = ({ id, parent }: Pane): Partial<Pane> => {
-        const { parent: opened, ...all } = this.known(id);
+        const { parent: opened, ...all } = this.#hears(id);
         return { ...all, ...!parent && opened && here.has(opened) ? { parent: opened } : {} };
       };
       this.#take([this.#pc, ...this.runtime.elsewhere || !this.asksPulls() ? placed : this.#pulls.place(placed, new Map(found.flatMap(({ id, agent, terminal }) => agent ? [[id, `${marks.get(id)} ${terminal}`]] : []))), ...tabs, ...rested.map((pane) => ({ ...pane, ...chats.has(pane.id) ? { chat: chats.get(pane.id)! } : {}, ...known(pane) })), ...this.#asking.values(), ...this.limits?.now() ?? []], first);
     } catch (error) {
       // what was known stays: a runtime that restarts must not empty anybody's list
       this.#pc = { ...this.#pc, problem: error instanceof Error ? error.message : String(error), off: this.#isOff(error) || undefined, ...this.told() };
-      const now = (pane: Pane): Pane => { const { quiet, finish, page } = this.known(pane.id); return { ...pane, quiet, finish, page }; };
+      const now = (pane: Pane): Pane => { const { quiet, finish, context, plan, page, handed } = this.#hears(pane.id); return { ...pane, quiet, finish, context, plan, page, handed }; };
       this.#take([this.#pc, ...[...this.#entities.values()].map(({ entity }) => entity.kind === "pane" ? now(entity) : entity).filter(({ kind }) => kind !== "pc" && kind !== "limit"), ...this.limits?.now() ?? []]);
     }
   }
@@ -193,8 +213,8 @@ export class List {
 
   /** `first`: the runtime has answered for the first time, so whoever kept a list from before is told all that is there, and with it what is not. */
   #take(entities: readonly Entity[], first = false): void {
-    const now = new Map(entities.map((entity) => [keyOf(entity), { entity, json: JSON.stringify(entity) }]));
-    const put = [...now].filter(([key, { json }]) => this.#entities.get(key)?.json !== json).map(([, { entity }]) => entity);
+    const now = new Map(entities.map((entity) => { const told = waiting(entity); return [keyOf(entity), { entity, told, json: JSON.stringify(told) }]; }));
+    const put = [...now].filter(([key, { json }]) => this.#entities.get(key)?.json !== json).map(([, { told }]) => told);
     const gone = [...this.#entities.keys()].filter((key) => !now.has(key));
     this.#entities = now;
     if (first || put.length > 0 || gone.length > 0) for (const listener of this.#listeners) listener(first ? this.all() : { type: "change", put, gone });

@@ -1,9 +1,11 @@
 import { useSyncExternalStore } from "react";
-import type { Item } from "./news.ts";
+import { type Item, waits } from "./news.ts";
 import { language } from "./words.ts";
 
 const WORDS = {
   en: { asks: (who: string, where: string) => `${who} needs an answer in ${where}.`, done: (who: string, where: string) => `${who} finished in ${where}.`, failed: (who: string, where: string) => `${who} stopped on an error in ${where}.` },
+  ja: { asks: (who: string, where: string) => `${where} の ${who} が回答を待っています。`, done: (who: string, where: string) => `${where} の ${who} が完了しました。`, failed: (who: string, where: string) => `${where} の ${who} がエラーで停止しました。` },
+  zh: { asks: (who: string, where: string) => `${where} 中的 ${who} 正在等你回答。`, done: (who: string, where: string) => `${where} 中的 ${who} 已完成。`, failed: (who: string, where: string) => `${where} 中的 ${who} 因错误停止。` },
   ko: { asks: (who: string, where: string) => `${where}의 ${who}: 답을 기다려요.`, done: (who: string, where: string) => `${where}의 ${who}: 다 끝났어요.`, failed: (who: string, where: string) => `${where}의 ${who}: 오류로 멈췄어요.` },
 }[language];
 /** More than this is for reading, not for hearing by itself. */
@@ -25,7 +27,7 @@ export function say(words: string): void {
 }
 
 /** Something happened in a pane nobody looks at. */
-export const tell = ({ pane, question }: Item, where: string): void => say(WORDS[question ? "asks" : pane.failed ? "failed" : "done"](pane.title, where));
+export const tell = (item: Item, where: string): void => say(WORDS[waits(item) ? "asks" : item.pane.failed ? "failed" : "done"](item.pane.title, where));
 
 /** What Ovis has a screen reader say by itself. `aria-live` on the element: an open dialog hides all else of the page from it, but not this. */
 export const Spoken = () => <div className="sr-only" aria-live="polite">{useSyncExternalStore(listen, () => lines).map(({ n, words }) => <p key={n}>{words}</p>)}</div>;

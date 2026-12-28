@@ -163,6 +163,10 @@ browser-panels/:panel_id/control/hand-back  POST
   wrong  405 method_not_allowed "Use POST"
   beside 1 1 1 26 2 2 1 1 1 1 1 2 29 29 1
 
+browser-panels/:panel_id/control/hand-over  POST
+  wrong  405 method_not_allowed "Use POST"
+  beside 1 1 1 26 2 2 1 1 1 1 1 2 27 28 1
+
 browser-panels/:panel_id/control/input  POST
   lists  pc=api local=no held=80 slow=no watch=read/read/read hub=read panel=(GET HEAD PUT PATCH DELETE OPTIONS: refused | POST: browser-panels/:id/control/input by a person)
   hub    owner guest: GET HEAD PUT PATCH DELETE OPTIONS: 405 method_not_allowed | POST: sent 75s
@@ -386,10 +390,6 @@ machines/settings  GET
 machines/ssh-candidates  GET
   wrong  405 method_not_allowed "Use GET"
   beside 1 50 50 5 2 2 1 1 1 50 50 2 4 5 50
-
-machines/update-all  POST
-  wrong  405 method_not_allowed "Use POST"
-  beside 1 50 50 5 2 2 1 1 1 50 50 2 27 28 50
 
 native-tasks  GET
   lists  pc=no local=no held=80 slow=no watch=read_only/read_only/read_only hub=read_only panel=no

@@ -39,6 +39,14 @@ test("one that is pinned goes before another or behind all, and only while both 
   expect(kept.pins).toEqual(["no pin", "local:w1:p1", "local:workspace:w1", "far:workspace:w1"]);
 });
 
+test("an agent of another PC is not locked here, and its pin can be taken away with the lock that today's Ovis kept", () => {
+  const kept: SharedPreferences = { revision: 1, settings: { agentLocks: true, lockedAgents: ["far:w1:p1", "local:w1:p1"] }, pins: ["far:w1:p1", "local:w1:p1"] };
+  const pins = nextPins({ get: () => kept, set: ({ settings, pins }) => { if (pins) kept.pins = pins; Object.assign(kept.settings, settings); } });
+  expect(pins.all()).toEqual([{ pc: "far", kind: "pane", id: "w1:p1" }, { kind: "pane", id: "w1:p1", locked: true }]);
+  pins.pin({ pc: "far", kind: "pane", id: "w1:p1" }, false, () => false);
+  expect([kept.pins, kept.settings.lockedAgents]).toEqual([["local:w1:p1"], ["local:w1:p1"]]);
+});
+
 test("an agent stays pinned and locked under the id it gets, and no other is by that", () => {
   const kept: SharedPreferences = { revision: 1, settings: { lockedAgents: ["local:w1:p1"] }, pins: ["local:workspace:w1", "local:w1:p1", "far:w1:p1"] };
   const carry = (pc: string, from: string, to: string) => { carryPin({ get: () => kept, set: ({ settings, pins }) => { if (pins) kept.pins = pins; Object.assign(kept.settings, settings); } }, pc, from, to); return [kept.pins, kept.settings.lockedAgents]; };
@@ -46,4 +54,12 @@ test("an agent stays pinned and locked under the id it gets, and no other is by 
   expect(carry("far", "w1:p1", "w2:p5")).toEqual([["local:workspace:w1", "local:w2:p5", "far:w2:p5"], ["local:w2:p5"]]);
   // one that is not pinned takes an id that a pinned one had
   expect(carry(LOCAL_MACHINE, "w1:p2", "w2:p5")).toEqual([["local:workspace:w1", "far:w2:p5"], []]);
+});
+
+test("an agent stays in its group under another id, and keeps the one a page of today's Ovis carried before", () => {
+  const kept: SharedPreferences = { revision: 1, settings: { agentGroupOf: { "local:w1:p1": "Tasks", "local:w2:p5": "Replies", "far:w1:p1": "Agents" } } };
+  let writes = 0;
+  const carry = (pc: string, from: string, to: string) => { carryPin({ get: () => kept, set: ({ settings }) => { writes++; Object.assign(kept.settings, settings); } }, pc, from, to); return kept.settings.agentGroupOf; };
+  expect(carry(LOCAL_MACHINE, "w1:p1", "w2:p5")).toEqual({ "local:w2:p5": "Tasks", "far:w1:p1": "Agents" });
+  expect([carry(LOCAL_MACHINE, "w1:p1", "w2:p5"), writes]).toEqual([{ "local:w2:p5": "Tasks", "far:w1:p1": "Agents" }, 1]);
 });

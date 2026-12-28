@@ -1,4 +1,4 @@
-import { afterEach, expect, it } from "bun:test";
+import { afterEach, expect, it, spyOn } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { hostname, tmpdir } from "node:os";
@@ -116,6 +116,30 @@ it("starts again with a saved address PC and reaches it with its saved token", a
   cleanup.push(() => again.app.stop());
   const back = await machineWhen(again.base, (pc) => pc.id === machine.id && pc.state === "connected" && pc.snapshot !== null);
   expect(back).toMatchObject({ kind: "address", address: b.base });
+});
+
+it("keeps a PC that has let this one in, though its forward could not be opened at first", async () => {
+  const b = server("fictional-b-token"), a = server("");
+  const code = b.app.context.services.devices.startPairing().code;
+  using serve = spyOn(Bun, "serve").mockImplementationOnce(() => { throw new Error("no port is free"); });
+  const added = await addAddressPc(a.base, { address: b.base, code });
+  expect([added.status, serve.mock.calls.length > 0]).toEqual([201, true]);
+  const { machine } = await added.json() as { machine: Machine };
+  await machineWhen(a.base, (pc) => pc.id === machine.id && pc.state === "connected");
+});
+
+it("leaves a PC of the line that is no more as it is: kept in the list, never dialled, with no error", async () => {
+  const b = server("fictional-b-token"), dir = stateDir(), id = randomUUID();
+  const saved = [{ id, name: "attic", kind: "address", address: `https://${id}.tunnel.invalid`, enabled: true }];
+  writeFileSync(join(dir, "address-pcs.json"), JSON.stringify(saved), { mode: 0o600 });
+  const app = createServer({ port: 0, hostname: "127.0.0.1", stateDir: dir, token: "", tailscaleOwner: null, sidecar: false, registerBridge: false });
+  cleanup.push(() => app.stop());
+  const base = `http://127.0.0.1:${app.port}`;
+  const added = await addAddressPc(base, { address: b.base, code: b.app.context.services.devices.startPairing().code });
+  const { machine } = await added.json() as { machine: Machine };
+  await machineWhen(base, (pc) => pc.id === machine.id && pc.state === "connected");
+  expect(await machineWhen(base, (pc) => pc.id === id)).toMatchObject({ name: "attic", enabled: true, state: "disconnected", error: null });
+  expect(readFileSync(join(dir, "address-pcs.json"), "utf8")).toContain(id);
 });
 
 it("pairs with only the code and a label, and forwards only allowlisted headers both ways behind its own bearer", async () => {
@@ -284,11 +308,13 @@ it("ends a socket whose sends pile up before that PC opened it, by count as well
   const forward = openAddressPcForward(`http://127.0.0.1:${upstream.port}`, "fictional-device-token-0123456789", () => {});
   cleanup.push(() => forward.close());
   const RuntimeSocket = WebSocket as unknown as new (url: string, options: { headers: Record<string, string> }) => WebSocket;
-  const socket = new RuntimeSocket(`${forward.endpoint.url.replace("http:", "ws:")}/ws`, { headers: { authorization: `Bearer ${forward.endpoint.token}` } });
-  const closed = deferred<number>();
-  socket.onclose = (event) => closed.resolve(event.code);
-  socket.onopen = () => { for (let i = 0; i < 1100; i++) socket.send(""); };
-  expect(await bounded(closed.promise)).toBe(1009);
+  for (const [message, times] of [["", 100_000], [new Uint8Array(6 * 1024 * 1024), 5]] as const) {
+    const socket = new RuntimeSocket(`${forward.endpoint.url.replace("http:", "ws:")}/ws`, { headers: { authorization: `Bearer ${forward.endpoint.token}` } });
+    const closed = deferred<number>();
+    socket.onclose = (event) => closed.resolve(event.code);
+    socket.onopen = () => { for (let i = 0; i < times; i++) socket.send(message); };
+    expect(await bounded(closed.promise)).toBe(1009);
+  }
 });
 
 it("gives up on a token file that is gone or holds no token, and tries again after any other read failure", () => {

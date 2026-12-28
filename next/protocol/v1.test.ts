@@ -23,6 +23,8 @@ it("lets nobody answer a question of a newer PC that is made otherwise, but says
   const asked: Question = { kind: "question", id: "q", pane: "p", asked: 1, text: "How loud?", about: null, options: [{ id: "1", label: "Loud", detail: null }], many: false, write: true };
   const unread: Question = { ...asked, options: [], write: false };
   expect(entitiesIn([asked, { ...asked, options: { from: 0, to: 10 } }, { ...asked, many: "ranked" }])).toEqual([asked, unread, unread]);
+  // whether one may go on without an answer is told or not, and no word for it takes the question along
+  expect(entitiesIn([{ ...asked, optional: true }])).toEqual([{ ...asked, optional: true }]);
   const request = crypto.randomUUID();
   expect(Receipt.parse({ request, result: "gone", now: { ...asked, options: { from: 0, to: 10 } } })).toEqual({ request, result: "gone", now: null });
   // nothing was typed, for whatever reason
@@ -53,7 +55,7 @@ function brittle(shape: unknown, seen = new Set<unknown>(), name = ""): string[]
 }
 it("has no list of words, in all that a PC tells, that a newer PC could not make longer", () => {
   // a request is another thing: it is refused where a word in it is not known. And a tab is read again by `entitiesIn`
-  const told = { Event: v1.Event, Entity: v1.Entity, Receipt: v1.Receipt, Entry: v1.Entry, Chat: v1.Chat, Models: v1.Models, AsideAnswer: v1.AsideAnswer, Commands: v1.Commands, Finds: v1.Finds, Work: v1.Work, Detail: v1.Detail, Worktrees: v1.Worktrees, Changed: v1.Changed, Agents: v1.Agents, Conversations: v1.Conversations, Begun: v1.Begun, TerminalWord: v1.TerminalWord, Folder: v1.Folder, Changes: v1.Changes, Load: v1.Load, Notices: v1.Notices, Alert: v1.Alert };
+  const told = { Event: v1.Event, Entity: v1.Entity, Receipt: v1.Receipt, Entry: v1.Entry, Chat: v1.Chat, Models: v1.Models, AsideAnswer: v1.AsideAnswer, Commands: v1.Commands, Finds: v1.Finds, Work: v1.Work, Detail: v1.Detail, Worktrees: v1.Worktrees, Changed: v1.Changed, Agents: v1.Agents, Conversations: v1.Conversations, Begun: v1.Begun, TerminalWord: v1.TerminalWord, BrowserWord: v1.BrowserWord, Folder: v1.Folder, Changes: v1.Changes, Load: v1.Load, Notices: v1.Notices, Alert: v1.Alert };
   expect(Object.entries(told).flatMap(([name, shape]) => brittle(shape).map((words) => `${name}: ${words}`))).toEqual(["Entity: right,down"]);
   expect(brittle(v1.Pin)).toEqual(["workspace,pane"]);
 });
@@ -63,4 +65,32 @@ it("tells the limit a chat ends with, past what its program notes, and none afte
   for (const last of [note({}), note({ of: "task" }), note({ of: "summary" }), { type: "files", id: "f", at: 2, changed: ["a.ts"] }] satisfies Entry[]) expect(limitIn([limit, last])).toEqual(limit);
   // Pi writes a turn that somebody stopped down as one that failed
   for (const last of [note({ of: "stop" }), note({ of: "session" }), note({ failed: true, text: "Operation aborted" }), { type: "user", id: "u", at: 2, text: "Go on", files: [] }, { type: "text", id: "t", at: 2, text: "Done" }] satisfies Entry[]) expect(limitIn([limit, last])).toBeUndefined();
+});
+
+it("takes what is done with a page only within its bounds, and tells of it what a newer PC tells, but for a word it does not know", () => {
+  const reads = (word: object): boolean => v1.BrowserInput.safeParse(word).success, held = ["alt", "ctrl", "shift", "command"], room = { width: 700, height: 800, sharpness: 1.25 };
+  const pointer = { type: "pointer", do: "down", x: 0, y: 1, buttons: 1 }, wheel = { type: "wheel", x: 0, y: 0, across: 0, down: -10_000 }, key = { type: "key", do: "down", key: "a", code: "KeyA", number: 65 };
+  for (const word of [{ type: "open", url: "example.com" }, ...["take", "give", "close", "back", "forward", "reload", "there"].map((type) => ({ type })), pointer, { ...pointer, button: 4, clicks: 3, held }, wheel, key, { ...key, held, mac: true, again: true }, { ...key, code: "" }, { type: "text", text: "" }, { type: "composing", text: "ㅎ" }, { type: "copy", n: 1 }, { type: "size", ...room }, { type: "seen", frames: 3 }, { type: "answer", dialog: "7", accept: false }, { type: "answer", dialog: "7", accept: true, text: "" }, { type: "pick", pick: "8" }, { type: "pick", pick: "8", value: "" }, { type: "read", note: "9" }]) expect([word, reads(word)]).toEqual([word, true]);
+  for (const word of [
+    {}, { type: "evaluate", script: "1" }, { type: "open" }, { type: "open", url: "" }, { type: "open", url: "a".repeat(2_049) },
+    { ...pointer, x: -0.1 }, { ...pointer, y: 1.1 }, { ...pointer, x: "0" }, { ...pointer, x: Infinity }, { ...pointer, do: "drag" }, { ...pointer, button: 5 }, { ...pointer, buttons: 32 }, { ...pointer, clicks: 0.5 }, { ...pointer, held: [...held, "alt"] }, { ...pointer, held: ["hyper"] },
+    { ...wheel, down: -10_001 }, { ...wheel, across: NaN }, { ...key, key: "" }, { ...key, key: "a".repeat(33) }, { ...key, code: "a".repeat(33) }, { ...key, number: 256 }, { ...key, again: false },
+    { type: "text", text: "a".repeat(100_001) }, { type: "composing" }, { type: "copy" }, { type: "size", ...room, width: 4_001 }, { type: "size", ...room, height: 0 }, { type: "size", ...room, sharpness: 0 }, { type: "seen", frames: 0.5 },
+    { type: "answer", accept: true }, { type: "answer", dialog: "7" }, { type: "answer", dialog: "a".repeat(101), accept: true }, { type: "answer", dialog: "7", accept: true, text: "a".repeat(100_001) },
+    { type: "pick", value: "1" }, { type: "pick", pick: "8", value: 1 }, { type: "pick", pick: "8", value: "1".repeat(101) }, { type: "read" }, { type: "read", note: "9".repeat(101) },
+  ]) expect([word, reads(word)]).toEqual([word, false]);
+  // an address says it all in letters
+  expect(v1.BrowserQuery.parse({ viewer: "v", width: "700", height: "800", sharpness: "1.25", more: "1" })).toEqual({ viewer: "v", ...room });
+  const page = { url: "https://example.com/", title: "Example", loading: false, back: false, forward: false, taken: false, driven: true };
+  expect(v1.BrowserWord.parse({ type: "page", uses: true, page: { ...page, colour: "red" } })).toEqual({ type: "page", uses: true, page });
+  expect(v1.BrowserWord.parse({ type: "failed", why: "tired" })).toEqual({ type: "failed", why: "failed" });
+  // what a page asks in a way of its own is asked as a yes or no
+  const dialog = { id: "7", from: "example.com", says: "Really?" };
+  expect(v1.BrowserWord.parse({ type: "page", uses: true, page: { ...page, dialog: { ...dialog, kind: "slider", colour: "red" } } })).toMatchObject({ page: { dialog: { ...dialog, kind: "confirm" } } });
+  // and what is chosen in one is written
+  const pick = { id: "8", x: 0, y: 0.5, width: 0.1, height: 0.1, value: "half past nine" };
+  expect(v1.BrowserWord.parse({ type: "page", uses: true, page: { ...page, pick: { ...pick, kind: "clock" } } })).toMatchObject({ page: { pick: { ...pick, kind: "text" } } });
+  // what it did that only a newer one has words for is not said
+  const note = { id: "9", name: "a.zip", most: 5 };
+  expect(["large", "moved"].map((kind) => { const word = v1.BrowserWord.parse({ type: "page", uses: true, page: { ...page, note: { ...note, kind } } }); return word.type === "page" && word.page?.note; })).toEqual([{ ...note, kind: "large" }, { ...note, kind: undefined }]);
 });

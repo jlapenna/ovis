@@ -1,7 +1,7 @@
 import { describe, expect, it } from "bun:test";
 import { readdirSync, readFileSync } from "node:fs";
 import { join, posix } from "node:path";
-import { HOME, fail, lineOf, read, repo, stripComments, under } from "../../../scripts/source-scan.ts";
+import { HOME, fail, lineOf, read, repo, stripComments, under, within } from "../../../scripts/source-scan.ts";
 
 // The top-level folders by role (scripts/ratchets/roots.json), so a move of one changes roots.json and nothing here.
 const { web, shared } = HOME;
@@ -139,7 +139,7 @@ describe("component CSS", () => {
  *
  * When icon files change: pick a new query, use it on every icon URL (index.html,
  * apps/web/public/manifest.webmanifest, apps/web/public/sw.js and the apps/web/src/ files that show an icon: apps/web/src/AppHeader.tsx,
- * apps/web/src/components/AccessGate.tsx, apps/web/src/lib/notifications.ts), give apps/web/public/sw.js a new CACHE_NAME,
+ * apps/web/src/components/AccessGate.tsx, next/bridge/lib/notifications.ts), give apps/web/public/sw.js a new CACHE_NAME,
  * and add an entry here with the new hash and that CACHE_NAME. Keep the old entries: a query or a
  * cache name is never reused. CACHE_NAME may move on its own (fonts, shell assets) without an entry.
  */
@@ -180,7 +180,7 @@ describe("icon cache", () => {
     expect(queries.filter((entry) => entry.file === page).length).toBeGreaterThanOrEqual(3);
     expect(queries.some((entry) => entry.file.startsWith(`${web}/`))).toBe(true);
     fail(queries.filter((entry) => entry.query !== CURRENT_ICONS).map((entry) => `${entry.file}: ${entry.url}${entry.query ? `?v=${entry.query}` : " (no ?v=)"}`),
-      `Every icon URL carries ?v=${CURRENT_ICONS} (CURRENT_ICONS in ${web}/conventions.test.ts): index.html, apps/web/public/manifest.webmanifest, apps/web/public/sw.js and the ${web}/ files that show an icon (${web}/AppHeader.tsx, ${web}/components/AccessGate.tsx, ${web}/lib/notifications.ts and any new one). Bump them all together.`);
+      `Every icon URL carries ?v=${CURRENT_ICONS} (CURRENT_ICONS in ${web}/conventions.test.ts): index.html, apps/web/public/manifest.webmanifest, apps/web/public/sw.js and the ${web}/ files that show an icon (${web}/AppHeader.tsx, ${web}/components/AccessGate.tsx, ${within(web, "lib/notifications.ts")} and any new one). Bump them all together.`);
   });
 
   it("moves the query and CACHE_NAME when the icon files change", () => {
@@ -188,7 +188,7 @@ describe("icon cache", () => {
     if (!current) throw new Error(`CURRENT_ICONS (${CURRENT_ICONS}) has no entry in ICON_VERSIONS in ${web}/conventions.test.ts.`);
     const hash = iconHash();
     if (hash !== current.sha256) {
-      throw new Error(`The icon files (${iconFiles().join(", ")}) changed, but ?v=${CURRENT_ICONS} still names the old ones. Pick a new query, set it on every icon URL (index.html, apps/web/public/manifest.webmanifest, apps/web/public/sw.js, ${web}/AppHeader.tsx, ${web}/components/AccessGate.tsx, ${web}/lib/notifications.ts), give apps/web/public/sw.js a new CACHE_NAME, then add { sha256: "${hash}", cacheName: <the new CACHE_NAME> } under the new query to ICON_VERSIONS in ${web}/conventions.test.ts and point CURRENT_ICONS at it. Keep the old entries.`);
+      throw new Error(`The icon files (${iconFiles().join(", ")}) changed, but ?v=${CURRENT_ICONS} still names the old ones. Pick a new query, set it on every icon URL (index.html, apps/web/public/manifest.webmanifest, apps/web/public/sw.js, ${web}/AppHeader.tsx, ${web}/components/AccessGate.tsx, ${within(web, "lib/notifications.ts")}), give apps/web/public/sw.js a new CACHE_NAME, then add { sha256: "${hash}", cacheName: <the new CACHE_NAME> } under the new query to ICON_VERSIONS in ${web}/conventions.test.ts and point CURRENT_ICONS at it. Keep the old entries.`);
     }
     // CACHE_NAME may move without the icons (fonts, shell assets); it must only never fall back to
     // the cache of an older icon set, and each icon set names its own cache.
@@ -211,14 +211,26 @@ describe("regular expressions", () => {
     });
     fail(offenders, `No lookbehind ((?<= or (?<!) in the client: match the character before with the pattern, or check it in code (${shared}/lookbehind.ts).`);
   });
+
+  // A browser reads a field's pattern with the `v` flag and checks nothing at all where it cannot. With that flag a `-`
+  // that stands for itself in a class needs its backslash.
+  it("a field asks for can be read by a browser", () => {
+    const offenders = [...under([web], "**/*.tsx"), ...new Bun.Glob("next/client/**/*.tsx").scanSync(repo)].filter((name) => !/\.test\./.test(name)).flatMap((file) => {
+      const source = read(file);
+      return [...source.matchAll(/\bpattern="([^"]*)"/g)].flatMap((match) => {
+        try { new RegExp(`^(?:${match[1]!})$`, "v"); return []; } catch { return [`${file}:${lineOf(source, match.index)} ${match[1]!}`]; }
+      });
+    });
+    fail(offenders, "No browser reads this pattern, so the field takes anything: write it for the `v` flag.");
+  });
 });
 
 describe("opening outside the app", () => {
-  // apps/web/src/lib/externalLink.ts is the one way out: the place that will decide which browser a link opens in
-  const OWNER = `${web}/lib/externalLink.ts`;
+  // next/bridge/lib/externalLink.ts is the one way out: the place that will decide which browser a link opens in
+  const OWNER = within(web, "lib/externalLink.ts");
   const RAW = /["'\x60]_blank["'\x60]|\bwindow\s*\.\s*open\s*(?:\?\.\s*)?\(/gi;
 
-  it(`goes through ${web}/lib/externalLink.ts, never a raw new tab or window.open`, () => {
+  it(`goes through ${OWNER}, never a raw new tab or window.open`, () => {
     const offenders = under([web], "**/*.{ts,tsx}").filter((name) => name !== OWNER && !/\.test\./.test(name)).flatMap((file) => {
       const code = stripComments(read(file));
       return [...code.matchAll(RAW)].map((match) => `${file}:${lineOf(code, match.index)}: ${match[0]}`);

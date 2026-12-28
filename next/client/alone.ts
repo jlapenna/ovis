@@ -1,10 +1,11 @@
 import { alertsNow } from "./alerts.ts";
-import type { Item, News } from "./news.ts";
-import type { Pcs } from "./pcs.ts";
-import { language } from "./words.ts";
+import { type Item, type News, waits } from "./news.ts";
+import type { PcView } from "./pc.ts";
+import { type Pcs, showsPages } from "./pcs.ts";
+import { language, t } from "./words.ts";
 import { worker } from "./worker.ts";
 
-const WORDS = { en: { done: "Finished.", failed: "Stopped on an error", asks: "Waits for an answer" }, ko: { done: "다 끝났어요.", failed: "오류로 멈췄어요", asks: "답을 기다려요" } }[language];
+const WORDS = { en: { done: "Finished.", failed: "Stopped on an error", asks: "Waits for an answer" }, ja: { done: "完了しました。", failed: "エラーで停止しました", asks: "回答を待っています" }, zh: { done: "已完成。", failed: "因错误停止", asks: "正在等待回答" }, ko: { done: "다 끝났어요.", failed: "오류로 멈췄어요", asks: "답을 기다려요" } }[language];
 const MOST = 200, TAG = "alone ";
 /** As one that a PC sends (next/server/alerts.ts): who sits there has answered by then, or seen that it is done. */
 const SHORT_MS = 10_000, LONG_MS = 60_000;
@@ -45,8 +46,9 @@ export function begin(news: News, pcs: Pcs): void {
     const tag = `${TAG}${item.address}|${item.pane.id}`, one = { item, shown: false, timer: setTimeout(() => inTurn(async () => {
       if (up.get(tag) !== one || alertsNow() !== "page" || (await navigator.locks.query()).held?.some(({ name }) => name === SEEN)) return;
       one.shown = true;
-      await show(item, tag, pcs.views().find(({ address }) => address === item.address)?.name);
-    }), item.question || item.pane.failed ? SHORT_MS : LONG_MS) };
+      await show(item, tag, pcs.views().find(({ address }) => address === item.address));
+      if (up.get(tag) === one) news.reached(item);
+    }), waits(item) || item.pane.failed ? SHORT_MS : LONG_MS) };
     clearTimeout(up.get(tag)?.timer);
     up.set(tag, one);
   };
@@ -59,11 +61,11 @@ export function begin(news: News, pcs: Pcs): void {
   });
 }
 
-async function show({ key, address, pane, question }: Item, tag: string, name: string | undefined): Promise<void> {
-  const pc = /^\/pc\/(.+)$/.exec(address)?.[1], title = pane.title || pane.agent?.name || "Ovis";
-  const words = question ? [question.text, question.about].filter(Boolean).join("\n") || WORDS.asks : pane.said ?? WORDS[pane.failed ? "failed" : "done"];
-  await (await workerNow()).showNotification(pc === undefined || !name ? title : `${name} · ${title}`, {
+async function show({ key, address, pane, question }: Item, tag: string, of: PcView | undefined): Promise<void> {
+  const pc = /^\/pc\/(.+)$/.exec(address)?.[1], title = pane.title || pane.agent?.name || "Ovis", handed = question ? undefined : pane.handed, page = handed && of && showsPages(of);
+  const words = question ? [question.text, question.about].filter(Boolean).join("\n") || WORDS.asks : handed ? [`“${handed.reason}”`, !page && !of?.watch && t.atComputer].filter(Boolean).join("\n") : pane.said ?? WORDS[pane.failed ? "failed" : "done"];
+  await (await workerNow()).showNotification(pc === undefined || !of?.name ? title : `${of.name} · ${title}`, {
     icon: "/icons/icon-192.png?v=sheep2", badge: "/icons/badge-96.png?v=sheep2", tag, renotify: true, body: words.length > MOST ? `${words.slice(0, MOST)}…` : words,
-    data: { kind: "call", mark: key, tag, language, title, pane: pane.id, ...pc !== undefined && { pc: decodeURIComponent(pc) } },
+    data: { kind: "call", mark: key, tag, language, title, pane: pane.id, ...page && { page }, ...pc !== undefined && { pc: decodeURIComponent(pc) } },
   } as NotificationOptions);
 }

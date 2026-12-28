@@ -53,6 +53,8 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   expect(told.settings).toEqual({ codexLaunchMode: "readOnly" });
   expect((await fetch(`${a.base}/pc/nobody/v1/load`, { headers: signedIn })).status).toBe(404);
   expect([await status("/v1/alerts"), await status("/v1/here", { method: "POST" }), await status("/v1/counts", { method: "POST" }), await status("/v1/alerts/opened", { method: "POST" })]).toEqual([404, 404, 404, 404]);
+  // refused here, whatever that PC would say: an older one takes a key for a way of its own there
+  for (const method of ["GET", "POST"]) expect(await (await ask("/v1/way", { method })).json()).toEqual({ error: { code: "not_found", message: "Only this PC itself has that" } });
 
   const watcher = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Viewer", "watch")!.token}` };
   expect([
@@ -85,14 +87,30 @@ it("lists another PC and answers its /v1, to who may ask, until it is off", asyn
   // what a phone does there stands in the log here, which knows the phone, and in the one there, which knows this PC
   const phone = { authorization: `Device ${a.devices.pair(a.devices.startPairing().code, "Phone", "drive")!.token}` };
   await ask("/v1/layout", { method: "POST", headers: phone, body: JSON.stringify({ do: "close", pane: "w9:p9" }) });
-  const terminal = new WebSocket(`${a.base.replace("http", "ws")}/pc/${id}/v1/panes/w9%3Ap9/terminal?viewer=v&columns=80&rows=24`, { headers: phone } as never);
+  const line = (what: string, headers: Record<string, string>) => new WebSocket(`${a.base.replace("http", "ws")}/pc/${id}/v1/panes/w9%3Ap9/${what}`, { headers } as never);
+  const terminal = line("terminal?viewer=v&columns=80&rows=24", phone);
   terminal.onopen = () => terminal.send(new TextEncoder().encode("hunter2"));
   const written = (dir: string) => readFileSync(join(dir, AUDIT_FILE), "utf8").trim().split("\n").map((line) => JSON.parse(line) as { who: { label?: string }; what: string; target?: object })
     .filter(({ what, target }) => what.startsWith("ws ") || JSON.stringify(target ?? {}).includes("w9:p9")).map(({ who, what, target }) => [who.label, what, target]);
   await until(() => written(a.dir).length === 2 && written(b.dir).length === 2);
   terminal.close();
-  expect(written(a.dir)).toEqual([["Phone", "POST /pc/:id/v1/layout close", { pane: "w9:p9", pc: id }], ["Phone", "ws input", { pane: "w9:p9", pc: id }]]);
-  expect(written(b.dir).map(([, ...line]) => line)).toEqual([["POST /v1/layout close", { pane: "w9:p9" }], ["ws input", { pane: "w9:p9" }]]);
+  // the web page beside a pane there: for the window of a person, as an agent of this PC would see there what they do
+  const room = "browser?viewer=v&width=390&height=700&sharpness=2", agent = line(room, signedIn), said: unknown[] = [], turned = deferred<void>();
+  agent.onclose = () => turned.resolve();
+  agent.onopen = () => said.push("an agent is let in");
+  await bounded(turned.promise);
+  const page = line(room, { ...phone, origin: a.base });
+  page.onmessage = ({ data }) => said.push(JSON.parse(String(data)));
+  page.onopen = () => page.send(JSON.stringify({ type: "text", text: "hunter2" }));
+  await until(() => said.length === 1 && written(a.dir).length === 3 && written(b.dir).length === 3);
+  page.close();
+  expect(said).toEqual([{ type: "page", uses: true, page: null }]);
+  // and a file for it, which comes there from that window too
+  const gives = (headers: Record<string, string>) => fetch(`${a.base}/pc/${id}/v1/panes/w9%3Ap9/browser/pieces?name=cv.pdf&of=of-one-file&by=w&size=3`, { method: "POST", headers }).then(async (answer) => [answer.status, await answer.json()]);
+  expect([await gives(signedIn), await gives({ ...phone, origin: a.base })]).toMatchObject([[403, { error: { code: "browser_control_person_only" } }], [200, { there: 0 }]]);
+  const typed = ["ws input", "ws browser-input"];
+  expect(written(a.dir)).toEqual([["Phone", "POST /pc/:id/v1/layout close", { pane: "w9:p9", pc: id }], ...typed.map((what) => ["Phone", what, { pane: "w9:p9", pc: id }])]);
+  expect(written(b.dir).map(([, ...line]) => line)).toEqual([["POST /v1/layout close", { pane: "w9:p9" }], ...typed.map((what) => [what, { pane: "w9:p9" }])]);
 
   await b.app.stop();
   await until(async () => await status("/v1/load") === 503);

@@ -192,6 +192,21 @@ describe("a terminal connection's frames", () => {
     expect(lines(dir).map(({ what, outcome }) => [what, outcome])).toEqual([["ws insert", "refused"], ["ws submit", "refused"], ["ws take-over", "handled"], ["ws submit", "handled"]]);
   });
 
+  it("calls what is done with the page beside a pane by its name, typing and clicking there once for a pause", () => {
+    const dir = stateDir();
+    let now = 0;
+    const frames = new AuditLog(dir, { now: () => now }).frames(phoneActor);
+    for (const type of ["browser-open", "browser-input", "browser-input", "browser-give"] as const) frames({ type, pane_id: "w1:p1" }, false);
+    now = 61_000;
+    for (const type of ["browser-input", "browser-close"] as const) frames({ type, pane_id: "w1:p1", machine_id: "far" }, false);
+    for (const type of ["browser-take", "browser-input"] as const) frames({ type, pane_id: "w1:p2" }, false, true);
+    expect(lines(dir).map(({ what, target, outcome }) => [what, target, outcome])).toEqual([
+      ["ws browser-open", { pane: "w1:p1" }, "handled"], ["ws browser-input", { pane: "w1:p1" }, "handled"], ["ws browser-give", { pane: "w1:p1" }, "handled"],
+      ["ws browser-input", { pane: "w1:p1", pc: "far" }, "handled"], ["ws browser-close", { pane: "w1:p1", pc: "far" }, "handled"],
+      ["ws browser-take", { pane: "w1:p2" }, "refused"], ["ws browser-input", { pane: "w1:p2" }, "refused"],
+    ]);
+  });
+
   it("names a slash command only when its name is not all that was sent", () => {
     const dir = stateDir();
     const frames = new AuditLog(dir).frames(phoneActor);
@@ -263,9 +278,11 @@ describe("the new screens", () => {
       ["POST", `${pane}/later`, { request, conversation: "c", entry: "e", text: "my plans hunter2" }],
       ["POST", `${pane}/later`, { request, off: true }],
       ["POST", `${pane}/now`, { request }],
+      ["POST", `${pane}/allows`, { request, allows: "all", turn: 1 }],
       ["POST", `${pane}/files?name=my hunter2.json`, { path: "/hunter2", command: "hunter2", do: "hunter" }],
       // a file in pieces is one action
       ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&size=9`], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=00&size=9`, "my "], ["POST", `${pane}/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
+      ["POST", `${pane}/browser/pieces?name=my hunter2.json&of=hunter2-0&size=9`], ["POST", `${pane}/browser/pieces?name=my hunter2.json&of=hunter2-0&at=0&size=9`, "my "], ["POST", `${pane}/browser/pieces?name=my hunter2.json&of=hunter2-0&at=3&size=9`, "hunter"],
       ["POST", "/v1/layout", { do: "split", pane: "w1:p2", to: "right" }],
       ["POST", "/v1/layout", { do: "close", pane: "w1:p2" }],
       ["POST", "/v1/layout", { do: "close_tab", tab: "w1:t1" }],
@@ -289,8 +306,9 @@ describe("the new screens", () => {
       ["POST /v1/panes/:id/later", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/later off", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/now", { pane: "w1:p2" }, "handled"],
+      ["POST /v1/panes/:id/allows", { pane: "w1:p2" }, "handled"],
       ["POST /v1/panes/:id/files", { pane: "w1:p2" }, "ok"],
-      ["POST /v1/panes/:id/pieces", { pane: "w1:p2" }, "ok"],
+      ["POST /v1/panes/:id/pieces", { pane: "w1:p2" }, "ok"], ["POST /v1/panes/:id/browser/pieces", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout split", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close", { pane: "w1:p2" }, "ok"],
       ["POST /v1/layout close_tab", { tab: "w1:t1" }, "ok"],

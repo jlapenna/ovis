@@ -1,9 +1,13 @@
 /**
- * Scripts an agent's control runs inside the page (browser-control.ts), as source text: the host is typed without the
- * DOM, and these see nothing of the host. Each is one expression for the DevTools Protocol's Runtime.evaluate, with
- * its arguments as JSON, and answers JSON. scripts/browser-control-live.ts runs them in a real Chrome.
+ * Scripts that run inside the page, for an agent's control of it (browser-control.ts) and for a person who has it
+ * (next-pages.ts), as source text: the host is typed without the DOM, and these see nothing of the host. Each is one
+ * expression for the DevTools Protocol's Runtime.evaluate, with its arguments as JSON, and answers JSON.
+ * scripts/browser-control-live.ts and scripts/browser-page-live.ts run them in a real Chrome.
  */
 import { MAX_SELECTOR } from "../../../../packages/protocol/browser-control.ts";
+
+/** Those that keep something there, or are asked in a frame, have a world of their own beside the page's, which sees nothing of it. They keep it under the same name. */
+export const WORLD = "ovis";
 
 const HELPERS = String.raw`
   // an ID that would make a selector longer than an action takes is passed over for the element's place
@@ -24,6 +28,26 @@ const HELPERS = String.raw`
     const said = element.getAttribute("aria-label") ?? (element.labels && element.labels[0] ? element.labels[0].innerText : null)
       ?? (element.innerText || element.placeholder || (button ? element.value : "") || element.getAttribute("title") || element.getAttribute("alt") || "");
     return said.replace(/\s+/g, " ").trim().slice(0, 80);
+  };
+`;
+
+/** What is told of the element that an agent acts on. */
+const FIELDS = String.raw`
+  // as nameOf has it, but for what is written in a field
+  const labelOf = (element) => {
+    if (!element.isContentEditable && !element.matches("input:not([type=submit], [type=button]), textarea, select")) return nameOf(element);
+    const said = element.getAttribute("aria-label") ?? (element.labels && element.labels[0] ? element.labels[0].innerText : null) ?? (element.placeholder || element.getAttribute("title") || "");
+    return said.replace(/\s+/g, " ").trim().slice(0, 80);
+  };
+  // for a password, a code or a card, by whatever the page says of the field: rather one too many
+  const SECRET = /passw|passphrase|one-?time|\botp|\bcvc|\bcvv|\bcsc\b|(?:^|[^a-z])pin(?:$|[^a-z])|\bcc-|card[\s_-]*n(?:o|um)|code(?:$|[^a-z])|코드|인증|비밀\s*번호|카드\s*번호|コード|認証|暗証番号|カード番号|パスワード|验证码|驗證碼|校验码|密码|密碼|卡号|卡號/i;
+  const isSecret = (element) => {
+    // what stands in a frame cannot be asked
+    if (/^i?frame$/.test(element.localName)) return true;
+    const field = element.localName === "label" ? element.control ?? element : element;
+    if (!field.isContentEditable && !field.matches("input, textarea")) return false;
+    if (field.type === "password" || (getComputedStyle(field).webkitTextSecurity ?? "none") !== "none") return true;
+    return SECRET.test([...["name", "id", "autocomplete", "placeholder", "aria-label", "title"].map((name) => field.getAttribute(name) ?? ""), ...[...field.labels ?? []].map((label) => label.innerText)].join("\n"));
   };
 `;
 
@@ -53,9 +77,10 @@ export const readPageScript = (selector: string | null, maxText: number, maxElem
   return { url: location.href, title: document.title, text: text.slice(0, ${maxText}), cut: text.length > ${maxText}, elements };
 })()`;
 
-/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. */
+/** Where to click the element `selector` names: its centre, once scrolled into view, unless it is hidden or covered. With what is told of it: its name, and whether it is a `secret` one. */
 export const findElementScript = (selector: string): string => `(() => {
   ${HELPERS}
+  ${FIELDS}
   let element;
   try { element = document.querySelector(${JSON.stringify(selector)}); } catch { return { error: "not_found" }; }
   if (element === null) return { error: "not_found" };
@@ -66,5 +91,152 @@ export const findElementScript = (selector: string): string => `(() => {
   const y = Math.min(Math.max(box.top + box.height / 2, 0), innerHeight - 1);
   const top = document.elementFromPoint(x, y);
   if (top === null || (top !== element && !element.contains(top))) return { error: "covered" };
-  return { x, y, name: nameOf(element) };
+  return { x, y, name: labelOf(element), secret: isSecret(element) };
 })()`;
+
+/** Whether what has the keyboard is a secret field. */
+export const secretScript = `(() => {
+  ${HELPERS}
+  ${FIELDS}
+  let element = document.activeElement;
+  while (element?.shadowRoot?.activeElement) element = element.shadowRoot.activeElement;
+  return element !== null && element !== document.body && isSecret(element);
+})()`;
+
+/**
+ * The text that is marked in the page, as a copy of it would have it: a page that writes a copy itself, as an editor does,
+ * is asked for that. null where it has more than `most` characters, or stands in a frame of another site.
+ */
+export const markedScript = (most: number): string => `(() => {
+  let view = window, at = document.activeElement;
+  for (;;) {
+    if (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    else if (at?.localName === "iframe" || at?.localName === "frame") {
+      if (!at.contentDocument) return null;
+      view = at.contentWindow;
+      at = view.document.activeElement;
+    } else break;
+  }
+  const marks = view.getSelection(), from = marks.rangeCount ? marks.getRangeAt(0).startContainer : null;
+  const field = at?.localName === "input" || at?.localName === "textarea" ? at : null;
+  if (field?.type === "password") return "";
+  const copy = new view.ClipboardEvent("copy", { bubbles: true, cancelable: true, composed: true, clipboardData: new view.DataTransfer() });
+  (field ?? (from?.nodeType === 1 ? from : from?.parentElement) ?? view.document.body).dispatchEvent(copy);
+  const text = \`\${copy.defaultPrevented ? copy.clipboardData.getData("text/plain") : marks}\`;
+  return text.length > ${most} ? null : text;
+})()`;
+
+/**
+ * What the mouse looks like at a point of the page, as CSS names it: where the page leaves that to the browser, over text
+ * that can be marked it is the one for text.
+ */
+export const shapeScript = (x: number, y: number): string => `(() => {
+  let view = window, root = document, x = ${x}, y = ${y}, at = null;
+  const shadowRoots = [];
+  for (;;) {
+    const hit = root.elementFromPoint(x, y);
+    if (!hit || hit === at) break;
+    at = hit;
+    if (hit.shadowRoot) shadowRoots.push(root = hit.shadowRoot);
+    else if (hit.localName === "iframe" && hit.contentDocument) {
+      const { left, top } = hit.getBoundingClientRect();
+      x -= left + hit.clientLeft;
+      y -= top + hit.clientTop;
+      view = hit.contentWindow;
+      root = view.document;
+    } else break;
+  }
+  if (!at) return "default";
+  const { cursor, userSelect } = view.getComputedStyle(at), named = \`\${cursor}\`.split(",").at(-1).trim();
+  if (named !== "auto") return named.length > 20 ? "default" : named;
+  if (at.isContentEditable) return "text";
+  const { offsetNode: node, offset: n } = view.document.caretPositionFromPoint?.(x, y, { shadowRoots }) ?? {};
+  if (userSelect === "none" || node?.nodeType !== 3 || !at.contains(node)) return "default";
+  const letters = view.document.createRange();
+  letters.setStart(node, Math.max(0, n - 1));
+  letters.setEnd(node, Math.min(node.length, n + 1));
+  return [...letters.getClientRects()].some(({ left, right, top, bottom }) => x >= left && x <= right && y >= top && y <= bottom) ? "text" : "default";
+})()`;
+
+/** So many options of a list are told at most, and so many letters of each. */
+const MOST_OPTIONS = 1_000, MOST_LABEL = 100;
+/** `finds` what has the keyboard, `at`, and which one of those is `open`: in a shadow root only one that has the keyboard. */
+const FINDS = `const finds = (which) => {
+    let at = document.activeElement;
+    while (at?.shadowRoot?.activeElement) at = at.shadowRoot.activeElement;
+    return { at, open: document.querySelector(which + ":open") ?? (at?.matches(which + ":open") ? at : null) };
+  };`;
+/**
+ * On a Mac a list is a menu of the system, which closes by itself where no window shows the page, before anybody can ask for it.
+ * So each frame notes the one that a press or a key has opened as soon as all is done that this does, by Chrome or by the page,
+ * and forgets it as that loses the keyboard: Chrome closes it then, and a page may give the keyboard back.
+ */
+export const noteListsScript = `(() => {
+  ${FINDS}
+  const looks = () => {
+    const { at, open } = finds("select");
+    if (!open) return;
+    (globalThis.ovis ??= {}).noted = { list: open, at };
+    at?.addEventListener("blur", () => { ovis.noted = undefined; }, { once: true });
+  };
+  for (const type of ["mousedown", "mouseup", "click", "keydown", "keypress", "keyup"]) addEventListener(type, () => {
+    if (type.endsWith("down") && globalThis.ovis) ovis.noted = undefined;
+    scheduler.postTask(looks, { priority: "user-blocking" });
+  }, true);
+})()`;
+/**
+ * The field whose list or picker is open (page-fields.ts PagePick), or the frame that has the keyboard, by where it is and how
+ * much larger the page shows it than it is; null where there is neither. The next scripts find it as `ovis`. A list that is
+ * drawn in the page itself is in its pictures, and stays as it is: one of the page's own, and any of which several can be chosen.
+ */
+export const openFieldScript = `(() => {
+  ${FINDS}
+  const { at, open } = finds(":is(select, input)");
+  // one that was noted is taken for open once, and only while nothing else has got the keyboard
+  const noted = globalThis.ovis?.noted, field = open ?? (noted?.at === at ? noted.list : null), it = field ?? (at?.localName === "iframe" || at?.localName === "frame" ? at : null);
+  if (!it || (it.localName === "select" && (it.multiple || getComputedStyle(it, "::picker(select)").appearance === "base-select"))) return null;
+  const { x, y, width, height } = it.getBoundingClientRect();
+  if (!field) {
+    (globalThis.ovis ??= {}).frame = it;
+    const wide = width / it.offsetWidth || 1, high = height / it.offsetHeight || 1;
+    return { x: x + it.clientLeft * wide, y: y + it.clientTop * high, wide, high };
+  }
+  const place = { x, y, width, height };
+  if (it.localName === "input") {
+    globalThis.ovis = { field };
+    return { ...place, kind: it.type, value: it.value, min: it.min || undefined, max: it.max || undefined, step: it.step || undefined };
+  }
+  const options = [...it.options].filter((one) => ![one, one.parentElement].some((shown) => getComputedStyle(shown).display === "none")), chosen = options.indexOf(it.selectedOptions[0]);
+  globalThis.ovis = { field, options };
+  return {
+    ...place, kind: "list", value: chosen < 0 ? "" : String(chosen), more: Math.max(0, options.length - ${MOST_OPTIONS}) || undefined,
+    options: options.slice(0, ${MOST_OPTIONS}).map((one) => {
+      const { parentElement: group } = one;
+      return { label: one.label.slice(0, ${MOST_LABEL}), group: group.localName === "optgroup" ? group.label.slice(0, ${MOST_LABEL}) : undefined, off: one.matches(":disabled") || undefined };
+    }),
+  };
+})()`;
+
+/** Closes what is open still, as no key closed it. */
+export const closeFieldScript = `ovis.field.matches(":open") && (ovis.field.blur(), ovis.field.focus())`;
+
+/** Gives the field found last that value, unless it has gone, has it already or does not take it. */
+export const chooseScript = (value: string): string => `(() => {
+  const { field, options } = ovis, value = ${JSON.stringify(value)}, before = field.value;
+  if (!field.isConnected || field.matches(":disabled")) return;
+  if (options) {
+    const option = options[value === "" ? -1 : Number(value)];
+    if (![...field.options].includes(option) || option.selected || option.matches(":disabled")) return;
+    option.selected = true;
+  } else {
+    if (value === before) return;
+    field.value = value;
+    if (field.value !== value) { field.value = before; return; }
+  }
+  for (const type of ["input", "change"]) field.dispatchEvent(new Event(type, { bubbles: true, composed: type === "input" }));
+})()`;
+
+/** What a field wants that asks for a file (page-files.ts), and whose site it is on. */
+export const fileFieldScript = "function () { return { from: location.host, takes: this.accept, many: this.multiple, folder: this.webkitdirectory }; }";
+/** Tells it that nobody picked one, as a browser does. */
+export const noFileScript = `function () { this.dispatchEvent(new Event("cancel", { bubbles: true })); }`;
