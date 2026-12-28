@@ -15,7 +15,7 @@ import { LOCAL_MACHINE, type Machine } from "../../../../packages/protocol/machi
 import { browserPanels } from "../lib/browserPanels.ts";
 import { framesSite, pageLabel, siteOf } from "../lib/webPanel.ts";
 import { useT } from "../lib/i18n.ts";
-import { shellMode } from "../lib/shellMode.ts";
+import { shellMode } from "../../../../next/bridge/lib/shellMode.ts";
 import { useShownCount } from "../lib/usageCounters.ts";
 import { tabLabel } from "../lib/tabName.ts";
 import { useBrowserControl } from "../lib/useBrowserControl.ts";

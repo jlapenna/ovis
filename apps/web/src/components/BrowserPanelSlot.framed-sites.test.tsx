@@ -4,7 +4,7 @@ import type { ControlState } from "../../../../packages/protocol/browser-control
 import type { BrowserPanel, OpenBrowserPanelRequest } from "../../../../packages/protocol/browser-panel.ts";
 import type { SessionSnapshot } from "../../../../packages/protocol/protocol.ts";
 import { BrowserPanelStore } from "../lib/browserPanels.ts";
-import { host } from "../lib/host.ts";
+import { host } from "../../../../next/bridge/lib/host.ts";
 import { openPage, type Page } from "../lib/page.fixture.ts";
 import { SettingsProvider } from "../lib/settings.ts";
 import { BrowserPanelSlot, type BrowserPanelSlotProps } from "./BrowserPanelSlot.tsx";

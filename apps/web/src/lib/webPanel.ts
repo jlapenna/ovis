@@ -2,7 +2,7 @@ import { createContext } from "react";
 
 import { browserPanelUrl, isLocalhostPage, isLoopbackHost } from "../../../../packages/protocol/browser-panel.ts";
 import { LOCAL_MACHINE } from "../../../../packages/protocol/machines.ts";
-import type { ShellMode } from "./shellMode.ts";
+import type { ShellMode } from "../../../../next/bridge/lib/shellMode.ts";
 
 export const WEB_LINK_TARGETS = ["tab", "panel"] as const;
 export type WebLinkTarget = (typeof WEB_LINK_TARGETS)[number];
