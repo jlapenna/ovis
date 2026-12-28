@@ -10,7 +10,7 @@
  * agent already trusts), the Ovis workspace skill, and for Pi `bun scripts/install-pi-integration.ts`.
  *
  * bun scripts/asks-live.ts --agent claude,agy,pi [--untold] [--args JSON] [--keep] --live
- * --untold: leave out the sentence that tells a Collie to use a card (lib/collie.ts collieMessage).
+ * --untold: leave out the sentence that tells a Collie to use a card.
  * --args: more arguments for each agent's launch, a JSON array.
  * --keep: after an agent's row, leave its scratch host running for a look until Ctrl+C, then stop it as usual.
  */
