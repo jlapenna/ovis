@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from "bun:test";
-import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { appendFileSync, chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { HcConnection } from "../../../../packages/hc/connection.ts";
@@ -197,6 +197,26 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     go();
     expect(readFileSync(await path, "utf8")).toBe("one\n");
     expect(sent).toHaveLength(4);
+  });
+
+  it("puts no first read of a replaced transcript over the newer one another terminal read meanwhile", async () => {
+    record(SESSION);
+    const file = join(project(), `${SESSION}.jsonl`);
+    writeFileSync(file, "old\n");
+    const { promise: held, resolve: go } = Promise.withResolvers<void>(), { promise: asked, resolve: reached } = Promise.withResolvers<void>();
+    const late = { call: async (...args: Parameters<HcConnection["call"]>) => {
+      const answer = await hc.call(...args);
+      if (args[0] === "machine.exec") { reached(); await held; }
+      return answer;
+    } } as unknown as Pick<HcConnection, "call">;
+    const path = transcripts.read(late, "t1");
+    await asked;
+    writeFileSync(`${file}.new`, "new\n");
+    renameSync(`${file}.new`, file);
+    await transcripts.read(hc, "t2");
+    go();
+    expect(readFileSync(await path, "utf8")).toBe("new\n");
+    expect(sent).toHaveLength(3);
   });
 
   it("keeps no copy that a read under way would write after the last clearing", async () => {
