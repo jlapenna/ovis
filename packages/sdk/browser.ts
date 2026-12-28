@@ -2,7 +2,7 @@ import { BROWSER_REFUSALS, browserPanelUrl, isLocalhostPage, type BrowserPanel, 
 import { machinePath } from "../protocol/machines.ts";
 import { KEY_HEADER, type ActionResult, type AgentAction, type BrowserControl, type ControlState, type PageRead } from "../protocol/browser-control.ts";
 import { browserRequests } from "./browser-requests.ts";
-import { OvisError, assertKnownKeys } from "./errors.ts";
+import { OvisError, assertKnownKeys, toSafeErrorPayload } from "./errors.ts";
 import { type OvisTransport, assertValidMachineId, readSnapshot, requestJson, sendJson } from "./transport.ts";
 import { createWorkspacesApi } from "./workspaces.ts";
 
@@ -153,6 +153,9 @@ function placeOf(place: unknown): BrowserPlace {
   throw new OvisError({ kind: "usage", code: "invalid_arguments", message: "browser.open takes place as beside, split, tab, { paneId } or { tabId }." });
 }
 
+/** How long `open` waits for a split or tab it made to be closed again. */
+const CLOSE_MS = 5_000;
+
 export function createBrowserApi(transport: OvisTransport, machineId = "local"): BrowserApi {
   const pc = assertValidMachineId(machineId);
   const requests = browserRequests((url, init, name) => requestJson(transport, url, init, name));
@@ -172,6 +175,15 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
     const front = inTab.find((pane) => pane.focused) ?? inTab[0];
     if (front === undefined) throw new OvisError({ kind: "not_found", code: "tab_not_found", message: "No tab of this PC has that ID." });
     return { pane: front.pane_id, made: false };
+  };
+  /** Closes a split or tab made for a page the server refused. False where nothing says it is gone; one the caller stopped waiting for is still asked for. */
+  const closeMade = async (paneId: string, signal: AbortSignal | undefined): Promise<boolean> => {
+    const closed = sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: paneId }, undefined, "terminals.close").then(() => true, () => false);
+    const { promise: stopped, resolve } = Promise.withResolvers<boolean>(), stop = (): void => { resolve(false); };
+    const late = setTimeout(stop, CLOSE_MS);
+    if (signal?.aborted) stop();
+    signal?.addEventListener("abort", stop, { once: true });
+    try { return await Promise.race([closed, stopped]); } finally { clearTimeout(late); signal?.removeEventListener("abort", stop); }
   };
   /** What the server would refuse of the page whatever pane it stands beside, said before a pane is made for it. */
   const refusal = (url: string, profile: string | undefined): BrowserRefusal | null => {
@@ -231,8 +243,9 @@ export function createBrowserApi(transport: OvisTransport, machineId = "local"):
         panel = await requests.open({ machine_id: pc, pane_id: beside, url, placement: "pane", ...(profile !== undefined ? { profile } : {}) }, signal, paneId);
       } catch (error) {
         // the split or tab made for a page the server refused is no one's: it goes, and the refusal is told
-        if (made) await sendJson(transport, "POST", machinePath(pc, "pane/close"), { pane_id: beside }, undefined, "terminals.close").catch(() => undefined);
-        throw error;
+        if (!made || await closeMade(beside, signal) || !(error instanceof OvisError)) throw error;
+        const { kind, code, retryable, details, upstream, hint } = error, left = `Pane ${beside}, made for this page, may still be open.`;
+        throw new OvisError({ kind, code, retryable, upstream, message: toSafeErrorPayload(error).message, ownWords: true, hint: hint === undefined ? left : `${hint} ${left}`, details: { ...details, open_pane_id: beside }, cause: error });
       }
       const owner = panel.owners.find((held) => held.pane_id === beside);
       if (owner === undefined) throw new OvisError({ kind: "protocol", code: "unexpected_response", message: "browser.open got no tab back for the pane." });

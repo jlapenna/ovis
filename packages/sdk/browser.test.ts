@@ -119,6 +119,29 @@ describe("client.browser", () => {
     ]);
   });
 
+  it("names the split it made for a page refused where nothing says that it was closed, and waits for that no longer than the caller", async () => {
+    const refused = (): Response => Response.json({ error: { code: "browser_profile_not_shared", message: "/home/someone/private" } }, { status: 403 });
+    const site = (browser: ReturnType<ReturnType<typeof fixture>["sdk"]>, signal?: AbortSignal) =>
+      browser.open("w1:p1", "https://example.com/", { place: "split", profile: "viewer", signal }).then(() => null, (failure: OvisError) => failure);
+    const { sdk } = fixture(Response.json({ ok: true, pane: { pane_id: "w1:p2" } }), refused(), Response.json({ error: { code: "internal_error", message: "no" } }, { status: 500 }));
+    const error = await site(sdk());
+    expect(error).toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared", details: { status: 403, open_pane_id: "w1:p2" } });
+    expect(toSafeErrorPayload(error!)).toMatchObject({ code: "browser_profile_not_shared", hint: "Pane w1:p2, made for this page, may still be open." });
+    expect(JSON.stringify([error, toSafeErrorPayload(error!)])).not.toContain("private");
+
+    const stop = new AbortController(), asked: string[] = [];
+    const fetch = async (path: string): Promise<Response> => {
+      asked.push(path);
+      if (path === "/api/pane/split") return Response.json({ ok: true, pane: { pane_id: "w1:p2" } });
+      if (path !== "/api/pane/close") return refused();
+      stop.abort();
+      return await new Promise<Response>(() => {});
+    };
+    const browser = createNativeClient({ transport: { fetch, openSocket(): never { throw new Error("HTTP only"); } } }).browser;
+    expect(await site(browser, stop.signal)).toMatchObject({ code: "browser_profile_not_shared", details: { open_pane_id: "w1:p2" } });
+    expect(asked).toEqual(["/api/pane/split", "/api/browser-panels", "/api/pane/close"]);
+  });
+
   it("gives each refusal under its own code, and never the host's text", async () => {
     const codes = Object.keys(BROWSER_REFUSALS) as BrowserRefusal[];
     const { sdk } = fixture(...codes.map((code) => Response.json({ error: { code, message: "/home/someone/private: the host's own words" } }, { status: BROWSER_REFUSALS[code].status })));

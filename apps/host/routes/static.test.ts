@@ -288,6 +288,7 @@ describe("OVIS_FRAME_SITES", () => {
       "https://docs.example.test:",
       "https://docs.example.test; script-src 'unsafe-inline'",
       "https://good.example.test ftp://bad.example.test",
+      "https://good.example.test http://[fd00::1234]:8080",
       Array.from({ length: 33 }, (_, i) => `https://h${i}.example.test`).join(" "),
     ];
     for (const value of invalid) expect(parseFramedSites(value)).toEqual({ origins: [], invalid: true });

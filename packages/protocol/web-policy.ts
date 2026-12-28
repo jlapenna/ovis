@@ -183,10 +183,12 @@ export function parseFrameAncestors(value: string | undefined): FrameAncestorsRe
  * window of this PC's own server frames itself, in that browser's own profile (packages/protocol/browser-panel.ts).
  * Unset or blank lists none: every site is then drawn by the agent's browser alone. Any invalid entry (another
  * scheme, wildcard, path, query, fragment, credentials, bad host/port, or more than 32 entries) rejects the whole
- * value, so the server fails closed to no site.
+ * value, so the server fails closed to no site. So does an IPv6 address: a policy cannot name one, and the browser would
+ * frame nothing for it.
  */
 export function parseFramedSites(value: string | undefined): TrustedOrigins {
-  return parseOrigins(value, ["https:", "http:"]);
+  const sites = parseOrigins(value, ["https:", "http:"]);
+  return sites.origins.some((origin) => origin.includes("[")) ? { origins: [], invalid: true } : sites;
 }
 
 /**

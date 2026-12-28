@@ -84,7 +84,7 @@ export function framedSites(): readonly string[] {
   if (sites.invalid && !warnedFramedSites.has(raw)) {
     if (warnedFramedSites.size >= 64) warnedFramedSites.clear();
     warnedFramedSites.add(raw);
-    console.warn("Ignoring invalid OVIS_FRAME_SITES; no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards or paths.");
+    console.warn("Ignoring invalid OVIS_FRAME_SITES; no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards, paths or IPv6 addresses.");
   }
   return sites.origins;
 }
