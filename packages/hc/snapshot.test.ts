@@ -536,6 +536,19 @@ describe("buildSnapshot, what herdr-core reports beyond placement", () => {
       ["t5", undefined, undefined, undefined],
     ]);
   });
+
+  it("titles a pane by what its agent calls the conversation, and keeps the terminal's own title and a name somebody gave", () => {
+    const snapshot = buildSnapshot([
+      terminal("t1", { title: "", status: { app: "antigravity", state: "working", title: " Fix the login " } }),
+      terminal("t2", { title: "sam@desk: ~/shop", status: { app: "antigravity", state: "idle", title: "   " } }),
+      terminal("t3", { name: "worker", title: "", status: { app: "antigravity", state: "idle", title: "Fix the login" } }),
+    ], null, "0.1.23");
+    expect(snapshot.panes.map((p) => [p.pane_id, p.title, p.terminal_title, p.label])).toEqual([
+      ["t1", "Fix the login", "", null],
+      ["t2", "sam@desk: ~/shop", "sam@desk: ~/shop", null],
+      ["t3", "Fix the login", "", "worker"],
+    ]);
+  });
 });
 
 // herdr-core 74d904e (status.rs `active`): a terminal with no root report is blocked while a child record is, as a
