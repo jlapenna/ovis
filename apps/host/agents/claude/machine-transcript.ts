@@ -149,8 +149,8 @@ export class MachineTranscripts {
     let { bytes } = file;
     const current = this.copies.get(path);
     this.shown.set(terminal, path);
-    // another terminal's read made it or took it further meanwhile: written over, the two would start each other again
-    if (current !== undefined && current !== copy && current.identity === file.identity) return false;
+    // another terminal's read made it or took it further meanwhile, maybe from a newer file: read on from there, never written over
+    if (current !== undefined && current !== copy) return false;
     this.copies.delete(path);
     if (copy !== undefined && copy === current && copy.identity === file.identity && file.from === copy.length - copy.end.byteLength
       && bytes.subarray(0, copy.end.byteLength).equals(copy.end)) {
