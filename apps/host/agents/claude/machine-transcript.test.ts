@@ -179,6 +179,26 @@ describe("Claude Code's transcript on another machine of herdr-core (#4994)", ()
     expect(sent.length).toBeLessThanOrEqual(11);
   });
 
+  it("goes on with a read under way when another terminal found nothing new meanwhile", async () => {
+    record(SESSION);
+    const file = join(project(), `${SESSION}.jsonl`);
+    writeFileSync(file, "one\n");
+    await Promise.all([transcripts.read(hc, "t1"), transcripts.read(hc, "t2")]);
+    sent = [];
+    const { promise: held, resolve: go } = Promise.withResolvers<void>(), { promise: asked, resolve: reached } = Promise.withResolvers<void>();
+    const late = { call: async (...args: Parameters<HcConnection["call"]>) => {
+      const answer = await hc.call(...args);
+      if (args[0] === "machine.exec") { reached(); await held; }
+      return answer;
+    } } as unknown as Pick<HcConnection, "call">;
+    const path = transcripts.read(late, "t1");
+    await asked;
+    for (let at = 0; at < 3; at++) await transcripts.read(hc, "t2");
+    go();
+    expect(readFileSync(await path, "utf8")).toBe("one\n");
+    expect(sent).toHaveLength(4);
+  });
+
   it("keeps no copy that a read under way would write after the last clearing", async () => {
     record(SESSION);
     writeFileSync(join(project(), `${SESSION}.jsonl`), "1\n");
