@@ -157,8 +157,13 @@ export class MachineTranscripts {
       // a write that failed half way left it longer than is known here
       if ((await stat(path).catch(() => null))?.size !== copy.length) return false;
       bytes = bytes.subarray(copy.end.byteLength);
-      if (bytes.byteLength > 0) await appendFile(path, bytes);
-      else if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
+      if (bytes.byteLength === 0) {
+        if (copy.length < file.size) throw new ConversationUnavailable("transcript_missing");
+        // the very same: a read of another terminal still goes on from it
+        this.copies.set(path, copy);
+        return true;
+      }
+      await appendFile(path, bytes);
     } else if (file.from === 0) {
       await mkdir(dirname(path), { recursive: true, mode: 0o700 });
       // put in the old one's place while that still holds its inode: readers tell another transcript by it
