@@ -105,3 +105,16 @@ it("requests a refresh when a new terminal's first event clears its question or 
     expect(next.map(change => change.type)).toEqual(["updated", "status"]);
   }
 });
+
+it("requests a refresh when Antigravity gives its conversation another name, and for no such word of another agent", () => {
+  const says = (app: string, state: string, title: string, at: number): string[] => model.event({ type: "status", terminal: address, data: { status: { app, state, title }, status_ms: at } }).map((change) => change.type);
+  const model = start();
+  model.seed([{ address, turn: 0, status: { app: "antigravity", state: "working" } }]);
+  expect(says("antigravity", "working", "Fix the login", 100)).toEqual(["updated", "status"]);
+  expect(says("antigravity", "working", "Fix the login", 150)).toEqual(["status"]);
+  // also while it rests, as after its /rename
+  says("antigravity", "idle", "Fix the login", 200);
+  expect(says("antigravity", "idle", "Fix the payment", 300)).toEqual(["updated", "status"]);
+  says("claude-code", "working", "One", 400);
+  expect(says("claude-code", "working", "Two", 500)).toEqual(["status"]);
+});

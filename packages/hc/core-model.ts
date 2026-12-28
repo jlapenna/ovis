@@ -9,7 +9,7 @@ import type { CoreStatusTime } from "../protocol/protocol.ts";
 import { titleStatus } from "./agent-identity.ts";
 import { OVIS_LAYOUT_DOC } from "./layout-doc.ts";
 import { isRecord } from "./record.ts";
-import { agentOf, agentStatusOf, type CoreHost, coreStatusTime, effectiveStatus, type FirstTurn, foregroundOf, type HcForeground, type HcStatus, LAYOUT_DOC, onOtherMachine, reportedFacts, shownStatusOf } from "./snapshot.ts";
+import { agentOf, agentOfStatus, agentStatusOf, type CoreHost, coreStatusTime, effectiveStatus, type FirstTurn, foregroundOf, type HcForeground, type HcStatus, LAYOUT_DOC, onOtherMachine, reportedFacts, shownStatusOf } from "./snapshot.ts";
 
 /**
  * What of a status the rows draw beyond its state, as `coreModel` compares reports: the kind and
@@ -25,9 +25,11 @@ function shownFacts(report: unknown): string {
     ...(typeof report["msg"] === "string" ? { msg: report["msg"] } : {}),
     ...(typeof report["progress"] === "number" ? { progress: report["progress"] } : {}),
   });
-  return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null]);
+  // the title that a pane has from the report (snapshot.ts `paneOf`)
+  const title = typeof report["app"] === "string" && agentOfStatus({ state: report["state"], app: report["app"] }) === "agy" && typeof report["title"] === "string" ? report["title"].trim() : "";
+  return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null, title || null]);
 }
-const NO_FACTS = JSON.stringify([null, null, null]);
+const NO_FACTS = JSON.stringify([null, null, null, null]);
 
 /** One hc event notification (herdr-core schema/README.md, Events). */
 /** `machine`: the other machine an event is about (a `doc` there names no terminal); none for this core's own */
