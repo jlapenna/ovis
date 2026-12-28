@@ -237,7 +237,9 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     using _ansi = spyOn(herdr, "paneRead").mockImplementation(async (request, ...args) => {
       const reply = await read(request, ...args);
       if (request.format !== "ansi") return reply;
-      return { ...reply, text: reply.text.replace(hintText, `\x1b[39m${hintText}\x1b[0m`) };
+      // only its last row is typed: all else is as muted as a hint would be
+      const rows = hintText.split("\n"), typedRow = rows.pop()!, muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
+      return { ...reply, text: reply.text.replace(hintText, [...rows.map(muted), `\x1b[39m${typedRow}\x1b[0m`].join("\n")).replace("? for shortcuts", muted("? for shortcuts")) };
     });
     await submit(f, "hello", box("hello"), startScreen);
     expect(f.replies).toMatchObject([{ ok: false, code: "input_draft" }]);
