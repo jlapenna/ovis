@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { once } from "node:events";
 import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { connect, createServer } from "node:net";
@@ -25,10 +26,10 @@ export async function readChatCommand(): Promise<number> {
     const { pane, entry, n, query, skip, left } = JSON.parse(await Bun.stdin.text()) as AskedChat, asked = new URLSearchParams(query);
     // as a part of the address `.` and `..` would lead to another one
     if ([pane, entry].some((part) => part !== undefined && /^\.{0,2}$/.test(part)) || (n !== undefined && (entry === undefined || !Number.isSafeInteger(n) || n < 0))) throw new Error("this is no conversation");
-    if (left) return await pass(`/v1/panes/${encodeURIComponent(pane)}/chat`, { "content-type": "application/json" }, skip, JSON.stringify(left));
+    if (left) return await pass(`/v1/panes/${encodeURIComponent(pane)}/chat`, { "content-type": "application/json" }, skip, { body: JSON.stringify(left) });
     asked.set("once", "");
     const path = ["/v1/panes", encodeURIComponent(pane), "chat", ...entry === undefined ? [] : [encodeURIComponent(entry)], ...n === undefined ? [] : [n]].join("/");
-    return await pass(`${path}?${asked}`, {}, skip);
+    return await pass(`${path}?${asked}`, {}, skip, {});
   } catch (error) {
     process.stderr.write(`ovis read-chat: ${error instanceof Error ? error.message : String(error)}\n`);
     return 3;
@@ -37,27 +38,29 @@ export async function readChatCommand(): Promise<number> {
 
 const readFrom = ({ query, range, known, skip }: Asked): Promise<number> => pass(`/v1/files?${new URLSearchParams(query)}`, { ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known } }, skip);
 
-/** Prints what the Ovis here answers. */
-async function pass(path: string, headers: Record<string, string>, skip: number, body?: string): Promise<number> {
+/** Prints what the Ovis here answers. A file has a tag that tells its parts belong together, and may be long; a chat has none, and is read to its end for its sum. */
+async function pass(path: string, headers: Record<string, string>, skip: number, chat?: { body?: string }): Promise<number> {
   // one whose herdr is gone says that it is not well, and gives its files all the same
   if (!await health() && !machineProfile && await bridgeAnswer(origin) === "stranger") return await tell({ off: true });
   const token = env["OVIS_TOKEN"] ?? "";
   const answer = await askOwn(path, {
-    ...body !== undefined && { method: "POST", body },
+    ...chat?.body !== undefined && { method: "POST", body: chat.body },
     headers: { "accept-encoding": "identity", ...headers, ...token !== "" && { authorization: `Bearer ${token}` } },
     redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (answer === null) return await tell({ off: true });
-  const parts: Uint8Array[] = [];
+  const parts: Uint8Array[] = [], sum = chat && createHash("sha256");
   let left = skip, size = 0;
   for await (const part of answer.body ?? []) {
+    sum?.update(part);
+    if (size > MOST_AT_ONCE) continue;
     const wanted = part.subarray(Math.min(left, part.length));
     left -= part.length - wanted.length;
     parts.push(wanted);
     size += wanted.length;
-    if (size > MOST_AT_ONCE) break;
+    if (size > MOST_AT_ONCE && !sum) break;
   }
-  return await tell({ status: answer.status, headers: Object.fromEntries(answer.headers), more: size > MOST_AT_ONCE }, Buffer.concat(parts).subarray(0, MOST_AT_ONCE));
+  return await tell({ status: answer.status, headers: Object.fromEntries(answer.headers), more: size > MOST_AT_ONCE, ...sum && { sum: sum.digest("hex") } }, Buffer.concat(parts).subarray(0, MOST_AT_ONCE));
 }
 
 async function tell(told: Told, bytes: Uint8Array = new Uint8Array()): Promise<number> {

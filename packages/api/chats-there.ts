@@ -5,7 +5,7 @@ import { OVIS } from "./files-there.ts";
 import type { Runtime } from "./runtime.ts";
 
 /** Where no Ovis can answer, the next one asks again after so long. */
-const NONE_MS = 30_000;
+export const NONE_MS = 30_000;
 /** A chat is a page of JSON, and a picture some MB: more than this is neither. */
 const MOST = 64_000_000;
 
@@ -17,6 +17,9 @@ export class ChatsThere {
   #none = 0;
   readonly #asking = new Map<string, Promise<{ status: number; type: string; bytes: Buffer } | null>>();
   constructor(private readonly exec: NonNullable<Runtime["exec"]>) {}
+
+  /** When a machine without an Ovis that can answer is asked again; null where nothing is known to be missing there. */
+  get again(): number | null { return Date.now() - this.#none < NONE_MS ? this.#none + NONE_MS : null; }
 
   /** null where no Ovis there can read it, or it has none. It fails where the machine, or its Ovis, does not answer just now. */
   async read(pane: string, asked: Record<string, string | undefined>): Promise<Chat | null> { return this.#json<Chat>({ pane, query: queryOf(asked) }); }
@@ -50,6 +53,7 @@ export class ChatsThere {
   async #whole(asked: Omit<AskedChat, "skip">): Promise<{ status: number; type: string; bytes: Buffer } | null> {
     if (Date.now() - this.#none < NONE_MS) return null;
     const parts: Buffer[] = [];
+    let sum: string | undefined;
     for (let skip = 0; ;) {
       const { code, out, cut } = await this.exec(["/bin/sh", "-c", OVIS, "ovis", "read-chat", ""], JSON.stringify({ ...asked, skip } satisfies AskedChat));
       // there is none, or one that does not know the word
@@ -59,9 +63,11 @@ export class ChatsThere {
       const told = JSON.parse(out.toString("utf8", 0, end)) as Told, bytes = out.subarray(end + 1);
       if ("off" in told) { this.#none = Date.now(); return null; }
       if (told.status >= 500) throw new Error("The Ovis on that machine did not read it");
+      // each part is of an answer of its own, and the chat may have gone on between two: put together they could still be JSON, that nobody wrote
+      if (skip > 0 && (sum === undefined || told.sum !== sum)) throw new Error("It was changed just now");
+      sum = told.sum;
       parts.push(bytes);
       skip += bytes.length;
-      // a page may have grown between two parts; what does not fit together is no JSON
       if (!told.more) return { status: told.status, type: told.headers["content-type"] ?? "", bytes: Buffer.concat(parts) };
       if (bytes.length === 0 || skip > MOST) throw new Error("That is too much");
     }

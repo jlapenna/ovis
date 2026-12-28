@@ -1,4 +1,4 @@
-import { expect, it } from "bun:test";
+import { afterEach, expect, it, setSystemTime } from "bun:test";
 import { mkdtempSync, readdirSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,10 +9,12 @@ import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 
 type Ran = Awaited<ReturnType<NonNullable<Runtime["exec"]>>>;
-const told = (body: string | Buffer, { status = 200, type = "application/json", more = false } = {}): Ran =>
-  ({ code: 0, out: Buffer.concat([Buffer.from(`${JSON.stringify({ status, headers: { "content-type": type }, more })}\n`), Buffer.from(body)]), cut: false });
+const told = (body: string | Buffer, { status = 200, type = "application/json", more = false, sum = undefined as string | undefined } = {}): Ran =>
+  ({ code: 0, out: Buffer.concat([Buffer.from(`${JSON.stringify({ status, headers: { "content-type": type }, more, sum })}\n`), Buffer.from(body)]), cut: false });
 const failed = (code: number): Ran => ({ code, out: Buffer.alloc(0), cut: false });
 const page = (conversation: string, more: Partial<Chat> = {}): Chat => ({ from: "record", conversation, entries: [{ type: "text", id: "e1", at: null, text: "It works again." }], before: null, after: "9", fresh: true, ...more } as Chat);
+
+afterEach(() => { setSystemTime(); });
 
 /** A terminal of the machine `lab`, whose Ovis answers what `answer` says. */
 function lab(answer: (asked: AskedChat, word: string) => Ran | Promise<Ran>, shows = () => "$ codex\nIt works again.") {
@@ -49,10 +51,41 @@ it("shows the terminal where no Ovis there can read it, and does not ask that ag
 
 it("leaves what somebody reads as it is while the line fails", async () => {
   let up = true;
-  const { chats } = lab(() => up ? told(JSON.stringify(page("c1"))) : failed(3));
+  const beside: Partial<Chat> = { waits: true, queue: ["and then this"], now: true, later: 1_798_444_800_000 };
+  const { chats } = lab(() => up ? told(JSON.stringify(page("c1", beside))) : failed(3));
   await chats.read("t1");
   up = false;
-  expect(await chats.read("t1", { conversation: "c1", after: "9" })).toEqual({ from: "record", conversation: "c1", entries: [], before: null, after: "9", fresh: false } as Chat);
+  expect(await chats.read("t1", { conversation: "c1", after: "9" })).toEqual({ from: "record", conversation: "c1", entries: [], before: null, after: "9", fresh: false, ...beside } as Chat);
+});
+
+it("tells of itself when a machine that could not be read is worth another try, though its terminal stands still", async () => {
+  const start = Date.now();
+  for (const [none, first] of [[failed(127), false], [failed(3), false], [failed(3), true]] as const) {
+    let up = first, at = start;
+    const { chats, asked } = lab(() => up ? told(JSON.stringify(page("c1"))) : none), after = (ms: number): void => { setSystemTime(at += ms); };
+    const mark = async (): Promise<string | undefined> => (await chats.marks(["t1"])).get("t1");
+    setSystemTime(at);
+    // one that was read, and whose last words then could not be
+    if (first) { await chats.read("t1"); await mark(); after(3_000); }
+    up = false;
+    await chats.read("t1", first ? { conversation: "c1", after: "9" } : {});
+    const rest = await mark();
+    after(29_000);
+    expect(await mark()).toBe(rest);
+    after(2_000);
+    const again = await mark(), before = asked.length;
+    expect(again).not.toBe(rest);
+    // once, until somebody has tried
+    after(60_000);
+    expect(await mark()).toBe(again);
+    up = true;
+    expect([(await chats.read("t1")).from, asked.length - before]).toEqual(["record", 1]);
+    const read = await mark();
+    after(3_000);
+    const rested = await mark();
+    after(60_000);
+    expect([await mark(), read === undefined]).toEqual([rested, false]);
+  }
 });
 
 it("types into a terminal only while the Ovis there says for itself that it is still in this conversation", async () => {
@@ -79,10 +112,18 @@ it("answers another PC by its own check, not by what it shows", async () => {
 });
 
 it("puts together what comes in parts, and gives a picture only as one", async () => {
-  const whole = JSON.stringify(page("c1")), { chats, asked } = lab(({ skip, n }) => n === undefined ? told(whole.slice(skip, skip + 40), { more: skip + 40 < whole.length }) : told("png", { type: n === 0 ? "image/png" : "text/html" }));
+  const whole = JSON.stringify(page("c1")), { chats, asked } = lab(({ skip, n }) => n === undefined ? told(whole.slice(skip, skip + 40), { more: skip + 40 < whole.length, sum: "s1" }) : told("png", { type: n === 0 ? "image/png" : "text/html" }));
   expect(await chats.read("t1")).toEqual(page("c1"));
   expect(asked.map(({ skip }) => skip).slice(0, 3)).toEqual([0, 40, 80]);
   expect([await chats.picture("t1", "c1", "e1", 0), await chats.picture("t1", "c1", "e1", 1)]).toEqual([{ type: "image/png", data: Buffer.from("png").toString("base64") }, null]);
+});
+
+it("puts no parts of two answers together, though they would be one", async () => {
+  const one = JSON.stringify(page("c1")), other = one.replace("It works again.", "It broke, again.".slice(0, 15));
+  for (const sums of [["s1", "s2"], [undefined, undefined]]) {
+    const { chats, asked } = lab(({ skip }) => told((skip === 0 ? one : other).slice(skip, skip === 0 ? 100 : undefined), { more: skip === 0, ...sums[skip === 0 ? 0 : 1] !== undefined && { sum: sums[skip === 0 ? 0 : 1]! } }));
+    expect([(await chats.read("t1")).from, asked.length]).toEqual(["screen", 2]);
+  }
 });
 
 it("tells of something new when the terminal shows it, and once more when that rests", async () => {

@@ -76,6 +76,10 @@ it.skipIf(process.platform === "win32")("reads what is said in a terminal of ano
   };
   // this machine has no such terminal, which its Ovis says itself
   expect(await chat({ pane: "t1" })).toEqual({ code: 0, status: 404 });
+  // each part names the whole answer, so that no two answers are put together
+  const parts = await Promise.all([0, 5].map(async (skip) => (await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ pane: "t1", query: "", skip }))).out.toString()));
+  const [all, end] = parts.map((part) => part.slice(part.indexOf("\n") + 1)), sum = new Bun.CryptoHasher("sha256").update(all!).digest("hex");
+  expect([parts.map((part) => (JSON.parse(part.split("\n")[0]!) as { sum: string }).sum), end]).toEqual([[sum, sum], all!.slice(5)]);
   // nor can it say of one that it is still in a conversation
   const { out } = await exec([join(root, ".local/bin/ovis"), "read-chat"], JSON.stringify({ pane: "t1", query: "", skip: 0, left: { conversation: "c1", said: "" } }));
   expect(out.toString().split("\n")[1]).toBe('{"left":true}');
