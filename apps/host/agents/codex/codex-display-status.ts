@@ -77,7 +77,9 @@ function statusItem(screen: string, shortcuts: boolean, split: boolean, cols?: n
     if (split || !/^[›»] +\S/.test(editor) || rows[composer - 1] !== separator || !draftWraps(tail, cols)) return null;
   } else if (shortcuts) {
     const hint = tail.pop();
-    if (!SHORTCUTS.test(hint?.trim() ?? "") && (split || hint !== "  ? / esc close")) return null;
+    // When scrolled back, Codex replaces the shortcuts below the same live status line.
+    const history = hint === "  New activity · Earlier messages available.  enter/esc latest · ? shortcuts";
+    if (!SHORTCUTS.test(hint?.trim() ?? "") && (split || (!history && hint !== "  ? / esc close"))) return null;
   }
   if (!tail.length || tail.length > 4 || tail.some(row => !/^  \S/.test(row))) return null;
   const items = tail.map(row => row.trim()).join("").split("·").map(item => item.trim());

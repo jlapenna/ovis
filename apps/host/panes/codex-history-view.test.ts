@@ -1088,6 +1088,8 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     const view = await codexDisplayedThread("t1", foreground);
     expect(view?.record).toBe(file(main));
     expect(await view?.check()).toBe(true);
+    screen = footer(main).replace("← for agents · ? for shortcuts", "New activity · Earlier messages available.  enter/esc latest · ? shortcuts");
+    expect(await view?.check()).toBe(true);
     screen = footer(side);
     expect(await view?.check()).toBe(false);
     screen = "› Ask Codex to do anything";
