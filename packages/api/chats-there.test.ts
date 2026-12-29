@@ -9,8 +9,8 @@ import { Chats } from "./chats.ts";
 import type { Runtime } from "./runtime.ts";
 
 type Ran = Awaited<ReturnType<NonNullable<Runtime["exec"]>>>;
-const told = (body: string | Buffer, { status = 200, type = "application/json", more = false, sum = undefined as string | undefined } = {}): Ran =>
-  ({ code: 0, out: Buffer.concat([Buffer.from(`${JSON.stringify({ status, headers: { "content-type": type }, more, sum })}\n`), Buffer.from(body)]), cut: false });
+const told = (body: string | Buffer, { status = 200, type = "application/json", more = false, tag = undefined as string | undefined } = {}): Ran =>
+  ({ code: 0, out: Buffer.concat([Buffer.from(`${JSON.stringify({ status, headers: { "content-type": type, etag: tag }, more })}\n`), Buffer.from(body)]), cut: false });
 const failed = (code: number): Ran => ({ code, out: Buffer.alloc(0), cut: false });
 const page = (conversation: string, more: Partial<Chat> = {}): Chat => ({ from: "record", conversation, entries: [{ type: "text", id: "e1", at: null, text: "It works again." }], before: null, after: "9", fresh: true, ...more } as Chat);
 
@@ -112,7 +112,7 @@ it("answers another PC by its own check, not by what it shows", async () => {
 });
 
 it("puts together what comes in parts, and gives a picture only as one", async () => {
-  const whole = JSON.stringify(page("c1")), { chats, asked } = lab(({ skip, n }) => n === undefined ? told(whole.slice(skip, skip + 40), { more: skip + 40 < whole.length, sum: "s1" }) : told("png", { type: n === 0 ? "image/png" : "text/html" }));
+  const whole = JSON.stringify(page("c1")), { chats, asked } = lab(({ skip, n }) => n === undefined ? told(whole.slice(skip, skip + 40), { more: skip + 40 < whole.length, tag: "s1" }) : told("png", { type: n === 0 ? "image/png" : "text/html" }));
   expect(await chats.read("t1")).toEqual(page("c1"));
   expect(asked.map(({ skip }) => skip).slice(0, 3)).toEqual([0, 40, 80]);
   expect([await chats.picture("t1", "c1", "e1", 0), await chats.picture("t1", "c1", "e1", 1)]).toEqual([{ type: "image/png", data: Buffer.from("png").toString("base64") }, null]);
@@ -120,8 +120,8 @@ it("puts together what comes in parts, and gives a picture only as one", async (
 
 it("puts no parts of two answers together, though they would be one", async () => {
   const one = JSON.stringify(page("c1")), other = one.replace("It works again.", "It broke, again.".slice(0, 15));
-  for (const sums of [["s1", "s2"], [undefined, undefined]]) {
-    const { chats, asked } = lab(({ skip }) => told((skip === 0 ? one : other).slice(skip, skip === 0 ? 100 : undefined), { more: skip === 0, ...sums[skip === 0 ? 0 : 1] !== undefined && { sum: sums[skip === 0 ? 0 : 1]! } }));
+  for (const tags of [["s1", "s2"], [undefined, undefined]]) {
+    const { chats, asked } = lab(({ skip }) => told((skip === 0 ? one : other).slice(skip, skip === 0 ? 100 : undefined), { more: skip === 0, ...tags[skip === 0 ? 0 : 1] !== undefined && { tag: tags[skip === 0 ? 0 : 1]! } }));
     expect([(await chats.read("t1")).from, asked.length]).toEqual(["screen", 2]);
   }
 });

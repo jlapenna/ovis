@@ -271,7 +271,6 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     });
   }
 
-  /** What is said in a pane, or by a helper of its agent. */
   /** Asked by the Ovis of another PC before it types here (chats-there.ts). */
   async function hasLeft(request: Request, pane: string): Promise<Response> {
     const given = AskedLeft.safeParse(await request.json().catch(() => null));
@@ -280,6 +279,7 @@ export function createNext(runtime: Runtime, folder: string | null = null, host:
     return Response.json({ left: await chats.hasLeft(pane, conversation, said, { program, ...stopping && { stopping } }).catch(() => true) });
   }
 
+  /** What is said in a pane, or by a helper of its agent. */
   async function chat(pane: string, entry: string | undefined, asked: URLSearchParams): Promise<Response> {
     const [conversation, before, after, helper] = ["conversation", "before", "after", "helper"].map((name) => asked.get(name) ?? undefined);
     try {

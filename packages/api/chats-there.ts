@@ -53,7 +53,7 @@ export class ChatsThere {
   async #whole(asked: Omit<AskedChat, "skip">): Promise<{ status: number; type: string; bytes: Buffer } | null> {
     if (Date.now() - this.#none < NONE_MS) return null;
     const parts: Buffer[] = [];
-    let sum: string | undefined;
+    let tag: string | undefined;
     for (let skip = 0; ;) {
       const { code, out, cut } = await this.exec(["/bin/sh", "-c", OVIS, "ovis", "read-chat", ""], JSON.stringify({ ...asked, skip } satisfies AskedChat));
       // there is none, or one that does not know the word
@@ -64,8 +64,8 @@ export class ChatsThere {
       if ("off" in told) { this.#none = Date.now(); return null; }
       if (told.status >= 500) throw new Error("The Ovis on that machine did not read it");
       // each part is of an answer of its own, and the chat may have gone on between two: put together they could still be JSON, that nobody wrote
-      if (skip > 0 && (sum === undefined || told.sum !== sum)) throw new Error("It was changed just now");
-      sum = told.sum;
+      if (skip > 0 && (tag === undefined || told.headers["etag"] !== tag)) throw new Error("It was changed just now");
+      tag = told.headers["etag"];
       parts.push(bytes);
       skip += bytes.length;
       if (!told.more) return { status: told.status, type: told.headers["content-type"] ?? "", bytes: Buffer.concat(parts) };

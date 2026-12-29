@@ -38,7 +38,7 @@ export async function readChatCommand(): Promise<number> {
 
 const readFrom = ({ query, range, known, skip }: Asked): Promise<number> => pass(`/v1/files?${new URLSearchParams(query)}`, { ...range !== undefined && { range }, ...known !== undefined && { "if-none-match": known } }, skip);
 
-/** Prints what the Ovis here answers. A file has a tag that tells its parts belong together, and may be long; a chat has none, and is read to its end for its sum. */
+/** Prints what the Ovis here answers. A file has a tag that tells its parts belong together, and may be long; a chat has none, and is read to its end to be given one. */
 async function pass(path: string, headers: Record<string, string>, skip: number, chat?: { body?: string }): Promise<number> {
   // one whose herdr is gone says that it is not well, and gives its files all the same
   if (!await health() && !machineProfile && await bridgeAnswer(origin) === "stranger") return await tell({ off: true });
@@ -49,7 +49,7 @@ async function pass(path: string, headers: Record<string, string>, skip: number,
     redirect: "error", signal: AbortSignal.timeout(15_000),
   });
   if (answer === null) return await tell({ off: true });
-  const parts: Uint8Array[] = [], sum = chat && createHash("sha256");
+  const parts: Uint8Array[] = [], said = new Headers(answer.headers), sum = chat && createHash("sha256");
   let left = skip, size = 0;
   for await (const part of answer.body ?? []) {
     sum?.update(part);
@@ -60,7 +60,8 @@ async function pass(path: string, headers: Record<string, string>, skip: number,
     size += wanted.length;
     if (size > MOST_AT_ONCE && !sum) break;
   }
-  return await tell({ status: answer.status, headers: Object.fromEntries(answer.headers), more: size > MOST_AT_ONCE, ...sum && { sum: sum.digest("hex") } }, Buffer.concat(parts).subarray(0, MOST_AT_ONCE));
+  if (sum) said.set("etag", `"${sum.digest("hex")}"`);
+  return await tell({ status: answer.status, headers: Object.fromEntries(said), more: size > MOST_AT_ONCE }, Buffer.concat(parts).subarray(0, MOST_AT_ONCE));
 }
 
 async function tell(told: Told, bytes: Uint8Array = new Uint8Array()): Promise<number> {
