@@ -7934,14 +7934,16 @@ export const WAYS: Ways = {
 
   "a file that Codex made opens by the link it writes to it, which has a scheme of its own": { async walk({ page, pc, open }) {
     pc.gone("question:q1");
-    pc.another("pay", talk({ type: "text", text: "Here are [the slides](sandbox:/mnt/data/pay%20plan.pdf) and [notes.md](sandbox:/mnt/data/notes.md), also at sandbox:/mnt/data/more.md but not [there](sandbox://far/mnt/data/no.md)." }));
+    pc.another("pay", talk({ type: "text", text: "Here are [the plan](sandbox:/mnt/data/pay%20plan.md) and [notes.md](sandbox:/mnt/data/notes.md), also at sandbox:/mnt/data/more.md but not [there](sandbox://far/mnt/data/no.md)." }));
+    pc.files.set("/mnt/data/pay plan.md", "Pay by card first");
     await open();
     const files = page.locator(".says .file");
     await until(async () => await files.count() === 3);
-    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["/mnt/data/pay plan.pdf", "/mnt/data/notes.md", "/mnt/data/more.md"]);
+    deepEqual(await Promise.all((await files.all()).map((one) => one.getAttribute("title"))), ["/mnt/data/pay plan.md", "/mnt/data/notes.md", "/mnt/data/more.md"]);
     equal(await page.getByRole("link", { name: "there" }).count(), 0);
-    await page.getByRole("link", { name: "the slides" }).tap();
-    await until(() => page.url().includes("/file/%2Fmnt%2Fdata%2Fpay%20plan.pdf"));
+    await page.getByRole("link", { name: "the plan" }).tap();
+    await until(() => page.url().includes("/file/%2Fmnt%2Fdata%2Fpay%20plan.md"));
+    await see(page.getByText("Pay by card first"));
   } },
 
   "a step, the changed files, a message and the list behind an @ name a file as an answer does": { async walk({ page, pc, open }) {
