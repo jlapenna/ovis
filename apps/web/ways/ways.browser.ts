@@ -189,6 +189,28 @@ export const BROWSER_WAYS: Ways = {
     } satisfies Ways[string]]);
   })),
 
+  "a site that the PC lists, beside a chat: while an agent drives it there is what the agent does, and then the person's page as they left it": { ...PC, async walk({ page, pc, open }) {
+    await page.context().route("https://jobs.example.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<input aria-label='Notes'>" }));
+    browses(pc);
+    pc.put({ ...pc.entities.get("pc") as Pc, frames: [new URL(SITE).origin] });
+    await open(`/pane/pay/web/${encodeURIComponent(SITE)}`);
+    const notes = page.frameLocator("iframe").getByRole("textbox", { name: "Notes" });
+    await notes.fill("ask about the team");
+    const browser = await atWork(page, pc);
+    await see(picture(page));
+    await until(async () => !await notes.isVisible());
+    // what it drives elsewhere is not this page
+    pc.change("pay", { page: { url: "https://example.org/", at: Date.now(), driven: "pay" } });
+    await see(notes);
+    pc.change("pay", { page: { url: SITE, at: Date.now(), driven: "pay" } });
+    await see(picture(page));
+    browser.put({ driven: false });
+    pc.change("pay", { page: { url: SITE, at: Date.now() } });
+    await see(notes);
+    equal(await picture(page).count(), 0);
+    equal(await notes.inputValue(), "ask about the team");
+  } },
+
   "a web page beside a chat: a person joins its agent there with a press, what they press and type goes there, and it goes on as they leave it alone": { ...PC, async walk({ page, pc, open }) {
     const browser = await atWork(page, pc), did = news(browser);
     await open();
