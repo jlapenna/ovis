@@ -10,7 +10,7 @@ import { statusContradicts } from "../agents/codex/codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "../agents/codex/codex-display-store.ts";
 import { UUID } from "../agents/codex/codex-transcript-parser.ts";
 import { answerVersion, type ConversationPage, ConversationReadPending, HistoryChanged, type RecognizedConversation } from "../agents/common/conversation-shared.ts";
-import { herdrSocketPath, sessionSnapshot } from "../herdr/client.ts";
+import { herdrSocketPath, paneGet, sessionSnapshot } from "../herdr/client.ts";
 import { hcMachine } from "../herdr-core/runtime.ts";
 import { processStartedAt } from "../platform/process-start.ts";
 import { transcriptPage } from "./transcript-pages.ts";
@@ -140,6 +140,25 @@ function displayGuard(paneId: string, terminalId: string, socket: string) {
     && observed() === hint && !servesCommands(paneId) && hcMachine() === null;
   const accepts = (pid: number) => !(hint?.threadId === null && hint.pid === pid && (processStartedAt(pid) ?? 0) < (hint.time + 1) * 1000);
   return { live, accepts, hint: hint?.threadId ? hint : null };
+}
+
+/** The new chat reader already has a candidate. Confirm only a live main
+ * thread named by its configured status line, on both sides of a page read. */
+export async function codexDisplayCheck(paneId: string, pid: number, record: string): Promise<(() => Promise<boolean>) | null> {
+  const socket = herdrSocketPath(), pane = await paneGet(paneId, socket), terminal = pane.terminal_id;
+  const guard = displayGuard(paneId, terminal, socket);
+  const inspect = async (current: HerdrPane): Promise<DisplayFile | null> => {
+    if (terminal.includes("/") || current.terminal_id !== terminal || current.agent_session?.source === OVIS_CODEX_SOURCE || !guard.live()) return null;
+    const match = await codexDisplayRollout(current, guard.hint);
+    if (!match?.view || match.view.parent || match.pid !== pid || match.path !== record || !guard.accepts(pid) || !guard.live()) return null;
+    return { ...match, ...match.view, terminal };
+  };
+  const first = await inspect(pane);
+  if (!first) return null;
+  return async () => {
+    const now = await inspect(await paneGet(paneId, socket));
+    return !!now && sameDisplay(now, first);
+  };
 }
 
 /** Keep this fallback out of paneTranscript, which selects files for prompts and command outcomes. */

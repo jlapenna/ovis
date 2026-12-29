@@ -77,6 +77,8 @@ export interface Runtime {
   /** Types at once. When it fails, nobody knows whether the input arrived. `access`: as for a change, nothing is typed once it has ended. `still` throws where nothing is to be typed any more: it is called with the connection there, right before the input goes out. */
   type(pane: string, input: Input, access?: AbortSignal, still?: () => void): Promise<void>;
   running(pane: string): Promise<Running>;
+  /** For display alone, check a disputed record and return a check to repeat after reading it. */
+  displayed?(pane: string, agent: string, pid: number, record: string): Promise<(() => Promise<boolean>) | null>;
   /** Opens its terminal, in the size wanted or the one it has. `take`: from whoever has it open, where the runtime gives it to one only. */
   open(pane: string, wanted: Grid | null, take: boolean): Promise<Terminal>;
   /** Changes the tabs, and answers the pane it made. When it fails, the error says why, for a person. `access` ends when whoever wants it may not any more. */

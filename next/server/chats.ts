@@ -13,7 +13,7 @@ import { search } from "./search.ts";
  * A pane's terminal, and the record that agrees with it, where one does; `sure` unless it only did a
  * moment ago, or a fork of it has more of what is there: words said just now, or the pane has gone on in that one.
  */
-export interface Found { disputed?: true; /** The one that the lowest lines speak for, where others account for the screen too. */ likely?: string; /** A page that can stay for a moment, never read further. */ held?: string; terminal: string; folder: string; processes: Running["processes"]; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; /** What the conversation that nothing is written of yet will be called, where its program proves which one it has begun. */ begun?: string; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
+export interface Found { disputed?: true; /** A text match only the host may confirm for display. */ preview?: string; /** The one that the lowest lines speak for, where others account for the screen too. */ likely?: string; /** A page that can stay for a moment, never read further. */ held?: string; terminal: string; folder: string; processes: Running["processes"]; agent: Agent | undefined; /** Names the program that runs, where that can be told. */ program: string | undefined; /** Nobody has said anything in it yet, so no record is its own. */ unsaid?: true; /** What the conversation that nothing is written of yet will be called, where its program proves which one it has begun. */ begun?: string; chat: { conversation: string; records: Records; record: string; sure: boolean; /** The terminal shows something of it now. */ agrees: boolean } | null }
 
 interface Shown { records: Records; record: string }
 export interface From { conversation?: string | undefined; before?: string | undefined; after?: string | undefined; /** Nobody looks on. */ once?: boolean }
@@ -161,7 +161,12 @@ export class Chats {
     // A pane whose agent has ended holds nothing any more, though nobody has looked at it since. One that cannot be seen may.
     const holders = shown && !among && shown !== known ? [...this.#known].filter(([other, one]) => other !== pane && one.record === shown && one.agent === agent.id) : [];
     const elsewhere = (await Promise.all(holders.map(([other, one]) => this.runtime.state(other).then((state) => state?.agent === one.agent, () => true)))).includes(true);
-    if ((found.conflict && !(among && found.lowest)) || elsewhere) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
+    if ((found.conflict && !(among && found.lowest)) || elsewhere) {
+      const candidate = shown && !elsewhere && !awaits && !found.ahead ? shown : undefined;
+      const result = disputed(candidate && found.whole ? nameOf(candidate) : undefined);
+      if (candidate && found.lowest && !beside && !fresh && !among) result.preview = candidate;
+      return result;
+    }
     const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
     const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined);
     const agreed = shown !== undefined && !awaits && !found.ahead, sure = agreed || (sameTurn && record === known && last?.sure === true);
@@ -195,6 +200,19 @@ export class Chats {
       ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
     };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
+    // A shared notice can make two records fit. A verified status line can
+    // corroborate the lowest exchange for this page alone, never for sending.
+    const pid = found.processes[0]?.pid;
+    if (!chat && found.preview && agent?.records && pid !== undefined && this.runtime.displayed) {
+      const check = await this.runtime.displayed(pane, agent.id, pid, found.preview).catch(() => null);
+      if (check) {
+        const read = await page(agent.records, found.preview, nameOf(found.preview), { conversation, before, after }).catch(() => null);
+        if (read && await check().catch(() => false)) {
+          const { runs, ...told } = read;
+          return { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
+        }
+      }
+    }
     if (!chat) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
     const { runs, ...told } = await page(chat.records, chat.record, chat.conversation, { conversation, before, after });
     const result: Chat = { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };

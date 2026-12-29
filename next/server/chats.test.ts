@@ -106,6 +106,33 @@ it("lets go of the conversation before as soon as the screen says that a new one
   }
 });
 
+it("shows a disputed exchange only while the host confirms it, without making it a send target", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, other = "/tmp/other.jsonl", own = "/tmp/own.jsonl";
+  const notice = "You received this notice because you subscribed to build results.";
+  const older = ["Run the checks", notice], latest = ["A line above the screen", notice, "The import passed nine checks.", "Two more cases are ready."];
+  Object.assign(agent, { records: {
+    of: async () => [other, own], mark: async () => "1",
+    read: async (path: string) => ({ entries: [{ type: "text", id: "1", at: null, text: path }], shown: path === own ? latest : older, before: null, after: "2" }),
+  } });
+  try {
+    let before = false, after = true;
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
+      history: async () => [...older, ...latest.slice(2), "› Ask Codex to do anything"].join("\n"),
+      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+      displayed: async (_pane: string, _agent: string, pid: number, path: string) => before && pid === 42 && path === own ? async () => after : null,
+    } as unknown as Runtime);
+    expect((await chats.read("p")).from).toBe("screen");
+    before = true;
+    const page = await chats.read("p");
+    expect(page).toMatchObject({ from: "record", entries: [{ text: own }] });
+    expect(chats.selection("p")).toBe("");
+    expect(await chats.hasLeft("p", page.conversation)).toBe(true);
+    after = false;
+    expect((await chats.read("p")).from).toBe("screen");
+  } finally { Object.assign(agent, { records: original }); }
+});
+
 it("uses the lowest interactive Codex rollout when an older one remains open", async () => {
   const codex = agentOf("codex")!, original = codex.records!, a = "/tmp/codex-old.jsonl", b = "/tmp/codex-new.jsonl";
   const records = {
