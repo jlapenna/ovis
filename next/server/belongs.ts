@@ -83,14 +83,6 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   const rows = terminal.split("\n").map(bare).filter(Boolean), text = rows.join("");
   let length = 0;
   const starts = rows.map((row) => (length += row.length) - row.length);
-  // Keep the start of a trailing URL before stripping punctuation. Two links to
-  // the same project can share more than HEAD characters and lead to different pages.
-  const links = new Map<string, number>();
-  const normalized = records.map((lines) => lines.map((raw) => {
-    const line = bare(raw), url = /https?:\/\/\S+\s*$/.exec(raw);
-    if (url) links.set(line, line.length - bare(url[0]).length);
-    return line;
-  }));
   /** The place where most of a line stands, the lowest of several, and how much; all of it counts for more than its length. */
   const place = (line: string): [at: number, much: number] => {
     if (line.length < LONG) return [starts[rows.lastIndexOf(line)] ?? -1, line.length + LONG];
@@ -100,8 +92,6 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
       let much = head.length;
       while (much < line.length && text[at + much] === line[much]) much++;
       if (much === line.length) much += LONG;
-      // A clipped line may end here. A different number or URL still in view contradicts it.
-      else if (at + much < text.length && (much > (links.get(line) ?? Infinity) || (/\d/.test(line[much]!) && /\d/.test(text[at + much]!)))) continue;
       if (much > most) { best = at; most = much; }
     }
     return [best, most];
@@ -116,8 +106,8 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   };
   const likely = known < 0 && named ? 0 : known;
   const top = new Map<number, number>(), unsent = said.split("\n").map(bare);
-  const found = normalized.map((lines, index) => {
-    const all = lines.filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
+  const found = records.map((lines, index) => {
+    const all = lines.map(bare).filter(Boolean).reverse(), newest = [...new Set(all)].slice(0, NEWEST).filter((line) => !unsent.includes(line)), stand = newest.map(place), places = new Map<number, number>();
     // other lines may end like it, so that counts only for the likely one, and only where all that came later is there
     const above = index === likely ? stand.findIndex(([at]) => at < 0) : -1;
     if (above >= 0) stand[above] = rest(newest[above]!);
@@ -141,7 +131,7 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
   const older = (index: number, least = 1): Set<number> => {
     const known = least === 1 ? support.get(index) : undefined;
     if (known) return known;
-    const places = new Set([...new Set(normalized[index]!)].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0));
+    const places = new Set([...new Set(records[index]!.map(bare))].flatMap((line) => line.length >= least && !unsent.includes(line) ? place(line)[0] : []).filter((at) => at >= 0));
     if (least === 1) support.set(index, places);
     return places;
   };
@@ -173,7 +163,8 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
     // Compare a clipped first line on equal terms. The hint that triggered
     // the original check of its tail cannot resolve identical records.
     const places = older(index);
-    for (const text of normalized[index]!) {
+    for (const line of records[index]!) {
+      const text = bare(line);
       if (unsent.includes(text)) continue;
       const [at] = rest(text);
       if (at >= 0) places.add(at);
@@ -185,7 +176,7 @@ function fits(terminal: string, records: readonly (readonly string[])[], known =
     // one that began as the known one did, and of which nothing more is there, says nothing against that
     return (own.size >= chosen.size && best !== known) || [...own].some((at) => !chosen.has(at));
   });
-  const told = (at: number, ahead = false): Fits => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all, ...conflict && { conflict: true, ...alone && at >= 0 && found[at]!.places.has(lowest[0]!) && { lowest: true, ...place(normalized[at]!.find((line) => line && !unsent.includes(line)) ?? "")[0] >= 0 && { whole: true } } } });
+  const told = (at: number, ahead = false): Fits => ({ at, ahead, thin: at >= 0 && found[at]!.places.size * 3 < found[at]!.all, ...conflict && { conflict: true, ...alone && at >= 0 && found[at]!.places.has(lowest[0]!) && { lowest: true, ...place(records[at]!.map(bare).find((line) => line && !unsent.includes(line)) ?? "")[0] >= 0 && { whole: true } } } });
   // what was said just now is on the screen before it is in the pane's own record. One that began as that did, a fork say,
   // may have the same words ("go on") and be ahead by them: the pane is in that one only if its newest line is there too
   if (best === known || !just || !agrees || found[best]!.ends) return told(best);

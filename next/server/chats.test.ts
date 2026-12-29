@@ -106,30 +106,59 @@ it("lets go of the conversation before as soon as the screen says that a new one
   }
 });
 
-it("shows a disputed exchange only while the host confirms it, without making it a send target", async () => {
-  const agent = agentOf("codex")!, original = agent.records!, other = "/tmp/other.jsonl", own = "/tmp/own.jsonl";
+it("follows the live thread across identical screens without scanning or authorizing a send", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl";
   const notice = "You received this notice because you subscribed to build results.";
-  const older = ["Run the checks", notice], latest = ["A line above the screen", notice, "The import passed nine checks.", "Two more cases are ready."];
+  let scans = 0, selected: string | null | undefined = a, switchDuringRead = false;
+  const reads: string[] = [];
   Object.assign(agent, { records: {
-    of: async () => [other, own], mark: async () => "1",
-    read: async (path: string) => ({ entries: [{ type: "text", id: "1", at: null, text: path }], shown: path === own ? latest : older, before: null, after: "2" }),
+    of: async () => { scans++; return [b]; }, mark: async () => "1",
+    read: async (path: string) => {
+      reads.push(path);
+      if (switchDuringRead) selected = b;
+      return { entries: [{ type: "text", id: "1", at: null, text: path }], shown: [notice], before: null, after: "2" };
+    },
+    detail: async (path: string) => ({ given: {}, answer: path }),
   } });
   try {
-    let before = false, after = true;
     const chats = new Chats({
       kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
-      history: async () => [...older, ...latest.slice(2), "› Ask Codex to do anything"].join("\n"),
+      history: async () => notice + "\n› Ask Codex to do anything",
       running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async (_pane: string, _agent: string, pid: number, path: string) => before && pid === 42 && path === own ? async () => after : null,
+      displayed: async (_pane: string, _agent: string, pid: number) => {
+        const record = selected;
+        return pid !== 42 ? null : record == null ? record : { record, check: async () => selected === record };
+      },
     } as unknown as Runtime);
+    const first = await chats.read("p"), marks = await chats.marks(["p"]);
+    expect(first).toMatchObject({ from: "record", entries: [{ text: a }] });
+    expect(await chats.detail("p", first.conversation!, "1")).toEqual({ given: {}, answer: a });
+    selected = b;
+    expect((await chats.marks(["p"])).get("p")).not.toBe(marks.get("p"));
+    expect(await chats.detail("p", first.conversation!, "1")).toBeNull();
+    const next = await chats.read("p", { conversation: first.conversation!, after: "2" });
+    expect(next).toMatchObject({ from: "record", fresh: true, entries: [{ text: b }] });
+    expect(next.conversation).not.toBe(first.conversation);
+    selected = null;
     expect((await chats.read("p")).from).toBe("screen");
-    before = true;
-    const page = await chats.read("p");
-    expect(page).toMatchObject({ from: "record", entries: [{ text: own }] });
+    selected = a;
+    switchDuringRead = true;
+    expect((await chats.read("p")).from).toBe("screen");
+    expect(reads).toEqual([a, b, a]);
+    expect(scans).toBe(0);
     expect(chats.selection("p")).toBe("");
-    expect(await chats.hasLeft("p", page.conversation)).toBe(true);
-    after = false;
-    expect((await chats.read("p")).from).toBe("screen");
+    switchDuringRead = false;
+    selected = a;
+    expect(await chats.hasLeft("p", first.conversation)).toBe(true);
+    // The text would authorize b, but the live thread has switched back to a.
+    expect(await chats.hasLeft("p", next.conversation)).toBe(true);
+    // Only a launch without an identity provider uses the ordinary text fallback.
+    selected = undefined;
+    expect(await chats.read("p")).toMatchObject({ from: "record", entries: [{ text: b }] });
+    expect(chats.selection("p")).toBe(next.conversation!);
+    selected = a;
+    expect((await chats.read("p")).conversation).toBe(first.conversation);
+    expect(chats.selection("p")).toBe("");
   } finally { Object.assign(agent, { records: original }); }
 });
 

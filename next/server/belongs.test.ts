@@ -189,21 +189,3 @@ it("knows the call that a dialog shows a part of", () => {
   expect(holds(whole, "rm -r build\nrm -r dist")).toBe(false);
   expect(holds(whole, "")).toBe(false);
 });
-
-it("does not mistake notices for different runs of the same project for another conversation on the screen", () => {
-  const notice = (id: string) => [
-    `Build finished for company/product/continuous-integration/runs/${id}`,
-    `Details: https://example.org/company/product/actions/runs/${id}`,
-    "You received this notice because you subscribed to build results.",
-  ];
-  const own = ["Check the archive import", "The archive import passed all nine checks."];
-  const other = notice("12345678123"), screen = shown(...notice("12345678456"), ...own);
-  expect(belongs(screen, [other, own])).toEqual({ at: 1, ahead: false, thin: false });
-  expect(belongs(screen, [other]).at).toBe(-1);
-  const pull = ["Details: https://example.org/company/product/actions/pull/304", other[2]!];
-  expect(belongs(screen, [pull, own])).toEqual({ at: 1, ahead: false, thin: false });
-  expect(belongs(other[1]!.slice(0, -4), [[other[1]!]]).at).toBe(0);
-  expect(belongs(shown(...other, screen), [other, own]).conflict).toBe(true);
-  // Two different exchanges really are visible. Keep the conflict, also across a line wrap.
-  expect(belongs(shown(...other, ...own).replaceAll("1234567", "12345\n  67"), [other, own]).conflict).toBe(true);
-});

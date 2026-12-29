@@ -5,7 +5,7 @@ import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
 import { servesCommands } from "../approvals/codex.ts";
 import { capabilities } from "../runtime/capabilities.ts";
 import { codexResumeObservation } from "../agents/codex/codex-resume-hint.ts";
-import { codexDisplayProcess, codexDisplayRollout } from "../agents/codex/codex-display.ts";
+import { codexDisplayProcess, codexDisplayRollout, codexThreadView } from "../agents/codex/codex-display.ts";
 import { statusContradicts } from "../agents/codex/codex-display-status.ts";
 import { loadedCodexView, type LoadedView } from "../agents/codex/codex-display-store.ts";
 import { UUID } from "../agents/codex/codex-transcript-parser.ts";
@@ -142,22 +142,27 @@ function displayGuard(paneId: string, terminalId: string, socket: string) {
   return { live, accepts, hint: hint?.threadId ? hint : null };
 }
 
-/** The new chat reader already has a candidate. Confirm only a live main
- * thread named by its configured status line, on both sides of a page read. */
-export async function codexDisplayCheck(paneId: string, pid: number, record: string): Promise<(() => Promise<boolean>) | null> {
+/** Resolve the main thread independently of message text. Keep this binding
+ * local to one read, so a reused pane or a switch invalidates the result. */
+export async function codexDisplayedThread(paneId: string, pid: number) {
   const socket = herdrSocketPath(), pane = await paneGet(paneId, socket), terminal = pane.terminal_id;
   const guard = displayGuard(paneId, terminal, socket);
-  const inspect = async (current: HerdrPane): Promise<DisplayFile | null> => {
+  const inspect = async (current: HerdrPane): Promise<DisplayFile | null | undefined> => {
     if (terminal.includes("/") || current.terminal_id !== terminal || current.agent_session?.source === OVIS_CODEX_SOURCE || !guard.live()) return null;
-    const match = await codexDisplayRollout(current, guard.hint);
-    if (!match?.view || match.view.parent || match.pid !== pid || match.path !== record || !guard.accepts(pid) || !guard.live()) return null;
+    const match = await codexThreadView(current, guard.hint);
+    if (!guard.accepts(pid) || !guard.live()) return null;
+    if (match === undefined) return undefined;
+    if (!match?.view || match.view.parent || match.pid !== pid) return null;
     return { ...match, ...match.view, terminal };
   };
   const first = await inspect(pane);
-  if (!first) return null;
-  return async () => {
-    const now = await inspect(await paneGet(paneId, socket));
-    return !!now && sameDisplay(now, first);
+  if (!first) return first;
+  return {
+    record: first.path,
+    async check() {
+      const now = await inspect(await paneGet(paneId, socket));
+      return !!now && sameDisplay(now, first);
+    },
   };
 }
 

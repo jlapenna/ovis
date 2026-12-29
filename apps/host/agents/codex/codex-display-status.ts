@@ -120,7 +120,7 @@ function statusSettings(home: string) {
 }
 
 /** The same text could be a thread name or project. Require the user to have chosen an ID. */
-export function statusConfigured(home: string, args: readonly string[], status: CodexStatus): boolean {
+export function statusConfigured(home: string, args: readonly string[], status?: CodexStatus): boolean {
   let override: unknown;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -136,7 +136,9 @@ export function statusConfigured(home: string, args: readonly string[], status: 
   if (!file) return false;
   // Codex merges its overrides key by key: the file's provider still writes the line
   const tui = override === undefined ? file : { ...file, status_line: override };
-  if (TOKEN.test(status.main === null ? status.side : status.main)) return record(tui.status_line_provider).tool === "ovis_statusline";
+  const marker = record(tui.status_line_provider).tool === "ovis_statusline";
+  if (!status && marker) return true;
+  if (status && TOKEN.test(status.main === null ? status.side : status.main)) return marker;
   // Codex 0.171 added the setting; /statusline saves its own line as "default" and an MCP server's as a table.
   const builtin = tui.status_line_provider === undefined || tui.status_line_provider === "default";
   return builtin && Array.isArray(tui.status_line) && tui.status_line.includes("thread-id");
