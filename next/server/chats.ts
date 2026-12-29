@@ -212,9 +212,9 @@ export class Chats {
     };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     const pending = chat && page(chat.records, chat.record, chat.conversation, { conversation, before, after });
-    const read = await (chat?.check ? pending?.catch(() => null) : pending);
-    if (!read || !chat || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
-    const { runs, ...told } = read;
+    const saved = await (chat?.check ? pending?.catch(() => null) : pending);
+    if (!saved || !chat || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
+    const { runs, ...told } = saved;
     const result: Chat = { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
     if (!chat.check && told.fresh && this.#known.get(pane)?.proven !== undefined && this.selection(pane) === told.conversation) {
       if (this.#pages.size >= WATCHED && !this.#pages.has(pane)) this.#pages.delete(this.#pages.keys().next().value!);
