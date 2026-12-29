@@ -4,7 +4,7 @@ import type { ScreenRows } from "../terminalScreen.ts";
 import type { ILink, ILinkDecorations, ILinkProvider } from "./types.ts";
 
 // a `sandbox:/` inside an address of a host, as in `sandbox://host/sandbox:/a`, is a part of that
-const FILE_URI = /(?:file:\/\/\/|sandbox:\/(?!\/)(?<!:\/\/[^\s<>"`]*sandbox:\/))[^\s<>"`]+/gi;
+const FILE_URI = /(?:file:\/\/\/|(?<!\/)sandbox:\/(?!\/))[^\s<>"`]+/gi;
 const MAX_LINE_CHARS = 8192;
 
 /**
