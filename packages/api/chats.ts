@@ -84,6 +84,9 @@ export class Chats {
 
   /** By pane of another machine, the conversation that its Ovis read last, and since when its terminal shows the same. `still`: that chat without its entries, for while nothing answers. */
   readonly #read = new Map<string, { conversation: string; still: Chat; shows: string; since: number }>();
+  /** Counts what was asked of the other machine, and by pane the last of it that was answered. */
+  #asked = 0;
+  readonly #came = new Map<string, number>();
   /** By pane of another machine that could not be read, when it is worth another try, and how often that time came: its terminal may show nothing new by then. */
   readonly #again = new Map<string, { at: number | null; times: number }>();
 
@@ -293,19 +296,25 @@ export class Chats {
   /** null where the runtime is of this PC, or nobody there knows more than the terminal shows. */
   async #readThere(pane: string, from: Omit<From, "once">): Promise<Chat | null> {
     if (!this.there) return null;
-    const known = this.#read.get(pane);
+    const order = ++this.#asked;
     let chat: Chat | null;
-    try { chat = await this.there.read(pane, { ...from }); } catch {
+    try { chat = await this.there.read(pane, { ...from }); } catch (error) {
       this.#tryAgain(pane, Date.now() + NONE_MS);
+      const known = this.#read.get(pane);
       // a line that fails for a moment changes nothing of what somebody has there, nor of what waits beside it
       if (known && known.conversation === from.conversation && from.after !== undefined) return { ...known.still, after: from.after };
+      // the terminal is no page before another one: it would take the place of the whole chat
+      if (from.before !== undefined) throw error;
       return null;
     }
     this.#tryAgain(pane, this.there.again);
-    if (chat?.from !== "record") { this.#read.delete(pane); return null; }
-    // what its program can be asked is asked there alone
-    const { program: _program, ...told } = chat;
-    if (chat.conversation !== null) this.#read.set(pane, { shows: "", since: Date.now(), ...known, conversation: chat.conversation, still: { ...told, entries: [], before: null, fresh: false } });
+    // one that was asked for later may have come first, and knows more
+    const newest = order > (this.#came.get(pane) ?? 0);
+    if (newest) this.#came.set(pane, order);
+    if (chat?.from !== "record") { if (newest) this.#read.delete(pane); return null; }
+    // what its program can be asked is asked there alone, and what "Send now" goes by is read there alone
+    const { program: _program, now: _now, ...told } = chat;
+    if (newest && chat.conversation !== null) this.#read.set(pane, { shows: "", since: Date.now(), ...this.#read.get(pane), conversation: chat.conversation, still: { ...told, entries: [], before: null, fresh: false } });
     return told;
   }
 
@@ -675,7 +684,7 @@ export class Chats {
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
-    for (const known of [this.#known, this.#borne, this.#read, this.#again, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    for (const known of [this.#known, this.#borne, this.#read, this.#came, this.#again, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {

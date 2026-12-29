@@ -51,11 +51,40 @@ it("shows the terminal where no Ovis there can read it, and does not ask that ag
 
 it("leaves what somebody reads as it is while the line fails", async () => {
   let up = true;
-  const beside: Partial<Chat> = { waits: true, queue: ["and then this"], now: true, later: 1_798_444_800_000 };
-  const { chats } = lab(() => up ? told(JSON.stringify(page("c1", beside))) : failed(3));
-  await chats.read("t1");
+  const beside: Partial<Chat> = { waits: true, queue: ["and then this"], later: 1_798_444_800_000 };
+  const { chats } = lab(() => up ? told(JSON.stringify(page("c1", { ...beside, now: true }))) : failed(3));
+  // "Send now" goes by what is read on that machine alone, so it is not offered here
+  expect(await chats.read("t1")).toEqual(page("c1", beside));
   up = false;
   expect(await chats.read("t1", { conversation: "c1", after: "9" })).toEqual({ from: "record", conversation: "c1", entries: [], before: null, after: "9", fresh: false, ...beside } as Chat);
+});
+
+it("fails for a page before that cannot be read, and shows no terminal in its place", async () => {
+  let up = true;
+  const { chats } = lab(() => up ? told(JSON.stringify(page("c1", { before: "older" }))) : failed(3));
+  await chats.read("t1");
+  up = false;
+  await expect(chats.read("t1", { conversation: "c1", before: "older" })).rejects.toThrow("did not read it");
+  expect((await chats.read("t1", { conversation: "c1", after: "9" })).conversation).toBe("c1");
+});
+
+it("goes by what was asked last, though an earlier answer comes after it", async () => {
+  for (const late of [told(JSON.stringify(page("c1", { queue: ["old"] }))), told("{}", { status: 404 })]) {
+    const first = Promise.withResolvers<Ran>();
+    let times = 0;
+    const { chats } = lab(() => { times += 1; return times === 1 ? first.promise : times === 2 ? told(JSON.stringify(page("c1", { queue: ["new"] }))) : failed(3); });
+    const slow = chats.read("t1", { conversation: "c1", after: "1" });
+    await chats.read("t1", { conversation: "c1", after: "2" });
+    first.resolve(late);
+    await slow;
+    expect((await chats.read("t1", { conversation: "c1", after: "9" })).queue).toEqual(["new"]);
+  }
+});
+
+it("takes no answer that is too much, also where its last part makes it so", async () => {
+  const part = Buffer.alloc(8_000_000, 32), { chats, asked } = lab(({ skip }) => told(part, { more: skip < 56_000_000 + part.length, tag: "a" }));
+  expect((await chats.read("t1")).from).toBe("screen");
+  expect(asked.length).toBe(9);
 });
 
 it("tells of itself when a machine that could not be read is worth another try, though its terminal stands still", async () => {

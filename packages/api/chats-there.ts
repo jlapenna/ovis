@@ -68,8 +68,8 @@ export class ChatsThere {
       tag = told.headers["etag"];
       parts.push(bytes);
       skip += bytes.length;
+      if (skip > MOST || (told.more && bytes.length === 0)) throw new Error("That is too much");
       if (!told.more) return { status: told.status, type: told.headers["content-type"] ?? "", bytes: Buffer.concat(parts) };
-      if (bytes.length === 0 || skip > MOST) throw new Error("That is too much");
     }
   }
 }
