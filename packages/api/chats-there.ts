@@ -1,6 +1,6 @@
 import type { Picture } from "../agents/agent.ts";
-import type { AskedChat, AskedLeft, Told } from "../protocol/read-file.ts";
-import type { Chat, Detail } from "../protocol/v1.ts";
+import type { AskedChat, AskedLeft, Told } from "../wire/read-file.ts";
+import type { Chat, Detail } from "../wire/v1.ts";
 import { OVIS } from "./files-there.ts";
 import type { Runtime } from "./runtime.ts";
 
