@@ -18,15 +18,16 @@ import { agentOf, agentOfStatus, agentStatusOf, type CoreHost, coreStatusTime, e
  */
 function shownFacts(report: unknown): string {
   if (!isRecord(report) || typeof report["state"] !== "string") return NO_FACTS;
-  const facts = reportedFacts({
+  const status = {
     state: report["state"],
     ...(typeof report["app"] === "string" ? { app: report["app"] } : {}),
     ...(typeof report["kind"] === "string" ? { kind: report["kind"] } : {}),
     ...(typeof report["msg"] === "string" ? { msg: report["msg"] } : {}),
     ...(typeof report["progress"] === "number" ? { progress: report["progress"] } : {}),
-  });
+  };
+  const facts = reportedFacts(status);
   // the title that a pane has from the report (snapshot.ts `paneOf`)
-  const title = typeof report["app"] === "string" && agentOfStatus({ state: report["state"], app: report["app"] }) === "agy" && typeof report["title"] === "string" ? report["title"].trim() : "";
+  const title = agentOfStatus(status) === "agy" && typeof report["title"] === "string" && report["title"].trim();
   return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null, title || null]);
 }
 const NO_FACTS = JSON.stringify([null, null, null, null]);
