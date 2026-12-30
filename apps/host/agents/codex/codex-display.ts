@@ -41,14 +41,16 @@ export async function codexDisplayProcess(
   return shown?.view && rolloutThread(shown.path) === target.threadId ? shown : null;
 }
 
-async function displayLaunch(pane: HerdrPane, configuredHome?: string): Promise<DisplayLaunch | null> {
+/** `attached` also takes the one Codex a tmux client shows, whose process is not the pane's own. */
+async function displayLaunch(pane: HerdrPane, configuredHome?: string, attached = false): Promise<DisplayLaunch | null> {
   if (pane.agent !== "codex") return null;
   try {
     const { list, key } = await codexProcessesOf(pane.pane_id);
     // Windows lists the npm launcher beside the native Codex it runs, which alone holds the store
     const native = process.platform === "win32" && list.length === 2 ? list.filter(({ argv }) => !isCodexInterpreter(argv?.[0] ?? "")) : list;
     const front = native[0];
-    if (!front?.argv || native.length !== 1 || key !== codexProcessKey(list) || localCodexCommand(front.argv) !== "interactive") return null;
+    const isOwn = key === codexProcessKey(list) || (attached && key.startsWith("tmux:") && front?.argvState === "local");
+    if (!front?.argv || native.length !== 1 || !isOwn || localCodexCommand(front.argv) !== "interactive") return null;
     const args = front.argv.slice(codexArgsAt(front.argv)!);
     const pid = front.pid;
     const birth = front.started ?? processStartIdentity(pid);
@@ -92,9 +94,10 @@ export async function codexDisplayRollout(pane: HerdrPane, hint: CodexResumeHint
 }
 
 /** Only the configured thread identity. Undefined means this launch has no
- * identity provider, null means it cannot safely identify the current view. */
+ * identity provider, null means it cannot safely identify the current view.
+ * A Codex in tmux without a provider is undefined as well. */
 export async function codexThreadView(pane: HerdrPane, hint: CodexResumeHint | null) {
-  const launch = await displayLaunch(pane);
+  const launch = await displayLaunch(pane, undefined, true);
   return launch && displayRollout(pane, hint, launch, true);
 }
 

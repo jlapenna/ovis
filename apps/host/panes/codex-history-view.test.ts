@@ -18,6 +18,8 @@ import * as runtime from "../runtime/capabilities.ts";
 import { resumeReport } from "../agents/resume-report.ts";
 import { watchCodexResume } from "../agents/codex/codex-resume-hint.ts";
 import { paneProcessStore } from "../agents/codex/codex-home.ts";
+import * as tmux from "../agents/codex/tmux-terminal.ts";
+import type { CodexConversationMode } from "../herdr-core/codex-executable.ts";
 import * as locks from "../agents/codex/codex-held-threads.ts";
 
 const main = "01a278c8-a4d8-7bb3-8f99-82628e04046f";
@@ -1158,6 +1160,37 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
       screen = footer(main);
       expect(await codexDisplayedThread("t1", foreground), `${agent_status}, with an ID nobody configured`).toBeNull();
     }
+  });
+
+  it("leaves a Codex in tmux to its text unless its status line names a thread", async () => {
+    const pane = (await herdr.sessionSnapshot()).panes[0]!, client = foreground + 1;
+    using _pane = spyOn(herdr, "paneGet").mockResolvedValue(pane);
+    using _client = spyOn(herdr, "paneProcessInfo").mockResolvedValue({
+      foreground_processes: [{ pid: client, argv: ["tmux", "attach"] }],
+    } as never);
+    const attached = { pid: foreground, argv: ["codex"], identity: "client:1", argvRead: true, argvState: "local" as CodexConversationMode };
+    using proof = spyOn(tmux, "tmuxCodexProcess").mockResolvedValue(attached);
+    let screen = "› Ask Codex to do anything";
+    using _read = spyOn(herdr, "paneRead").mockImplementation(async () => ({ text: screen, truncated: false }) as never);
+    const shown = () => codexDisplayedThread("t1", client);
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["model"]');
+    expect(await shown()).toBeUndefined();
+    // the arguments could not be read, so they may configure an ID
+    proof.mockResolvedValue({ ...attached, argvRead: false, argvState: "unavailable" });
+    expect(await shown()).toBeNull();
+    proof.mockResolvedValue({ ...attached, argv: ["codex", "-c", 'tui.status_line=["thread-id"]'] });
+    expect(await shown()).toBeNull();
+    proof.mockResolvedValue(null);
+    expect(await shown()).toBeNull();
+    proof.mockResolvedValue(attached);
+    screen = footer(main);
+    expect(await shown()).toBeNull();
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["thread-id"]');
+    expect(await shown()).toBeNull();
+    screen = "› Ask Codex to do anything";
+    expect(await shown()).toBeNull();
+    // no page is read for it: that needs the pane's own process
+    expect(await codexDisplayProcess(pane)).toBeNull();
   });
 
   it("refuses ambiguous, stale or unconfigured status rows", async () => {
