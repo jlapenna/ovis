@@ -238,12 +238,27 @@ function agyPastedDraft(rows: string[], pasted: string): boolean {
   return /^ *$/u.test(pasted.slice(at));
 }
 
+/** The screen to its last drawn row, less a custom `statusLine` row there. Agy's own row is never taken for a custom one. */
+export function withoutAgyStatusLine(screen: string, customStatusRow: (row: string) => boolean): string {
+  const lines = screen.split("\n");
+  const dropBlanks = () => { while (lines.at(-1)?.trim() === "") lines.pop(); };
+  dropBlanks();
+  const last = lines.at(-1);
+  if (last !== undefined && !/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(last) && customStatusRow(last)) { lines.pop(); dropBlanks(); }
+  return lines.join("\n");
+}
+
 const AGY_NEW_HEADER = /Antigravity CLI (?:1\.(?:[6-9]|\d{2,})|[2-9]\d*)\.\d+\s*$/u;
+
+/** The modes Agy's hint names in an empty editor: `Auto mode: edits & safe commands auto-approved (shift+tab to cycle)` */
+export const AGY_MODES = "Auto|Accept-edits|Plan|Best-of-N";
+const AGY_HINT_START = new RegExp(`^\\s*>\\s+(?:${AGY_MODES}) mode:\\s+\\S`, "u");
+/** The whole hint, whitespace aside: a narrow pane wraps it at a space or not. */
+const AGY_HINT_WHOLE = new RegExp(`^>(?:${AGY_MODES})mode:[^()]+\\(shift\\+tabtocycle\\)$`, "u");
 
 function agyEmptyStartBox(box: readonly string[]): boolean {
   if (box.length === 1 && box[0]!.trim() === ">") return true;
-  return box.length <= 4 && /^\s*>\s+(?:Auto|Accept-edits|Plan|Best-of-N) mode:\s+\S/u.test(box[0]!)
-    && /^>(?:Auto|Accept-edits|Plan|Best-of-N)mode:[^()]+\(shift\+tabtocycle\)$/u.test(box.join("").replace(/\s+/gu, ""));
+  return box.length <= 4 && AGY_HINT_START.test(box[0]!) && AGY_HINT_WHOLE.test(box.join("").replace(/\s+/gu, ""));
 }
 
 /**
@@ -252,11 +267,7 @@ function agyEmptyStartBox(box: readonly string[]): boolean {
  * (/model, /help, /config, ?) take that footer away.
  */
 export function agyStartScreenCleared(screen: string, customStatusRow: (row: string) => boolean = () => false): boolean {
-  const rows = screen.split("\n").filter((line) => line.trim() !== "");
-  if (rows.length > 0 && !/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(rows.at(-1)!) && customStatusRow(rows.at(-1)!)) {
-    rows.pop();
-    if (rows.length === 0) return true;
-  }
+  const rows = withoutAgyStatusLine(screen, customStatusRow).split("\n").filter((line) => line.trim() !== "");
   return rows.length === 0 || (/^\s*\? for shortcuts(?:\s|$)/u.test(rows.at(-1)!) && !AGY_RULE.test(rows.at(-2) ?? ""));
 }
 
@@ -269,19 +280,13 @@ export function agyStartScreenCleared(screen: string, customStatusRow: (row: str
  * the paste that just hid the footer counts.
  */
 export function agyStartScreenUnused(screen: string, pasted?: string, customStatusRow: (row: string) => boolean = () => false): boolean {
-  const all = screen.split("\n");
+  const all = withoutAgyStatusLine(screen, customStatusRow).split("\n");
   let header = all.length - 1;
   while (header >= 0 && !AGY_HEADER.test(all[header]!)) header--;
   if (header < 0 || all.slice(0, header).some((line) => AGY_RULE.test(line) || AGY_PROMPT.test(line) || AGY_CELL.test(line))) return false;
   const visible = all.slice(header + 1);
-  let end = visible.length - 1;
-  while (end >= 0 && visible[end]!.trim() === "") end--;
+  const end = visible.length - 1;
   if (end < 2) return false;
-  if (!/^\s*(?:\? for shortcuts|esc to cancel)(?:\s|$)/u.test(visible[end]!) && customStatusRow(visible[end]!)) {
-    end--;
-    while (end >= 0 && visible[end]!.trim() === "") end--;
-    if (end < 2) return false;
-  }
   const last = visible[end]!;
   const footer = /^\s*\? for shortcuts(?:\s|$)/u.test(last);
   const modern = AGY_NEW_HEADER.test(all[header]!);
@@ -353,11 +358,11 @@ function promptBoxRules(lines: readonly string[]) {
   return { top, bottom };
 }
 
-/** Whether the input box at the bottom of the screen holds its prompt and nothing else, whatever stands under it. */
-export function promptBoxBare(screen: string, mark: ">" | "❯"): boolean {
-  const lines = screen.split("\n"), { top, bottom } = promptBoxRules(lines);
-  const box = top < 0 ? [] : lines.slice(top + 1, bottom).filter((line) => line.trim() !== "");
-  return box.length === 1 && box[0]!.trim() === mark;
+/** Whether Agy's input box holds its `>` and nothing else, whatever stands under it. */
+export function agyPromptBoxBare(screen: string): boolean {
+  const lines = screen.split("\n");
+  const { top, bottom } = promptBoxRules(lines);
+  return top >= 0 && lines.slice(top + 1, bottom).join("").trim() === ">";
 }
 
 /**
@@ -391,7 +396,7 @@ export function promptBoxEmpty(screen: string, mark: ">" | "❯", expected = "",
 export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯", footerless = false): boolean {
   const lines = screen.trimEnd().split(/\r?\n/).map(line => line.trimEnd());
   const { top, bottom } = promptBoxRules(lines);
-  if (top < 0 || bottom - top < 2 || bottom - top > (mark === ">" ? 5 : 3)) return false;
+  if (top < 0 || bottom - top < 2 || bottom - top > 5) return false;
   const live = lines.slice(top);
   const paint = ansi.split(/\r?\n/);
   while (paint.length && !Bun.stripANSI(paint.at(-1)!).trim()) paint.pop();
@@ -401,23 +406,21 @@ export function promptBoxHintOnly(screen: string, ansi: string, mark: ">" | "❯
   if (rows.length !== live.length || rows.some((row, i) => row.text !== live[i])) return false;
 
   const footer = rows.slice(bottom - top + 1).find(row => row.text.trim() !== "");
-  let muted: ScreenCell | undefined;
+  const prompt = rows[1]!.text.match(/^\s*[>❯] /u)?.[0];
+  if (prompt?.trim() !== mark) return false;
+  let label: readonly ScreenCell[];
   if (footer && /^\s*\? for shortcuts(?:\s|$)/u.test(footer.text)) {
     const start = footer.text.indexOf("for shortcuts");
-    const label = footer.cells.slice(start, start + "for shortcuts".length);
-    muted = label[0];
-    if (!muted || (!muted.fg && !muted.dim)) return false;
-    if (!label.every(cell => !cell.char.trim() || (cell.fg === muted!.fg && cell.dim === muted!.dim))) return false;
-  } else if (footerless) {
-    const firstPrefix = rows[1]?.text.match(/^\s*[>❯] /u)?.[0];
-    muted = firstPrefix ? rows[1]!.cells.slice(firstPrefix.length).find(cell => Boolean(cell.char.trim())) : undefined;
-    if (!muted || ((!muted.fg || muted.fgDefault) && !muted.dim)) return false;
-  } else return false;
-  const style = muted;
-  const matches = (cell: ScreenCell) => !cell.char.trim() || (cell.fg === style.fg && cell.dim === style.dim);
+    label = footer.cells.slice(start, start + "for shortcuts".length);
+  } else if (footerless) label = rows[1]!.cells.slice(prompt.length);
+  else return false;
+  const muted = label.find(cell => cell.char.trim());
+  if (!muted || (!muted.fg && !muted.dim)) return false;
+  const matches = (cell: ScreenCell) => !cell.char.trim() || (cell.fg === muted.fg && cell.dim === muted.dim);
+  if (!label.every(matches)) return false;
   return rows.slice(1, bottom - top).every((row, index) => {
-    const prefix = index === 0 ? row.text.match(/^\s*[>❯] /u)?.[0] : "  ";
-    return !!prefix && (index !== 0 || prefix.trim() === mark) && row.text.startsWith(prefix)
+    const prefix = index === 0 ? prompt : "  ";
+    return row.text.startsWith(prefix)
       && !!row.text.slice(prefix.length).trim() && row.cells.slice(prefix.length).every(matches);
   });
 }

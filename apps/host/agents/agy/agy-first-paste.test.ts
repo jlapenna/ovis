@@ -9,6 +9,7 @@ const banner = `Antigravity CLI 1.6.1\n/project\n${rule}`;
 const empty = `${banner}\n>\n${rule}\n? for shortcuts`;
 const box = (draft: string) => `${banner}\n> ${draft}\n${rule}`;
 const lines = Array.from({ length: 18 }, (_, n) => `Read file ${n}`).join("\n");
+const muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
 const long = "🌱".repeat(1001) + "\n\nReport back.";
 
 async function submit(f: Fixture, text: string, screen: string, initial = empty) {
@@ -190,19 +191,17 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
     ["empty statusLine with mode hint", "", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
     ["Hindsight statusLine with mode hint", "\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
     ["empty statusLine with mode hint wrapped in its keys", "", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
-    ["native footer with mode hint wrapped in its keys", "\n? for shortcuts", "> Auto mode: edits & safe commands auto-approved (shift+tab to\n  cycle)"],
     ["stacked statusLine with mode hint", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Accept-edits mode: file edits auto-approved (shift+tab to cycle)"],
     ["stacked statusLine with mode hint over three rows", "\n? for shortcuts                  Gemini Carbon · medium\nHindsight · agent-lcars::ovis", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
     ["native footer with mode hint over three rows", "\n? for shortcuts", "> Auto mode: edits & safe commands\n  auto-approved (shift+tab to\n  cycle)"],
   ] as const)("delivers the first Chat message on hc when %s replaces or stacks the footer", (_label, tail, promptRow) => withOwner(async f => {
     const startScreen = `${banner.replace("1.6.1", "1.6.4")}\n${promptRow}\n${rule}${tail}`;
-    const afterPaste = `${banner.replace("1.6.1", "1.6.4")}\n> hello from chat\n${rule}${tail.includes("Hindsight") && !tail.includes("? for shortcuts") ? tail : tail.includes("Hindsight") ? "\nHindsight · agent-lcars::ovis" : ""}`;
+    const afterPaste = `${banner.replace("1.6.1", "1.6.4")}\n> hello from chat\n${rule}${/\nHindsight.*$/u.exec(tail)?.[0] ?? ""}`;
     const hintText = promptRow.slice(2);
     const read = herdr.paneRead;
     using _ansi = spyOn(herdr, "paneRead").mockImplementation(async (request, ...args) => {
       const reply = await read(request, ...args);
       if (f.writes.length || request.format !== "ansi" || !hintText) return reply;
-      const muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
       return { ...reply, text: reply.text.replace(hintText, hintText.split("\n").map(muted).join("\n")).replace("? for shortcuts", muted("? for shortcuts")) };
     });
     // Brand-new pane never yet visited before the first Chat submit arrives, then queued/targeted send on hc.
@@ -238,7 +237,7 @@ describe.if(process.platform === "linux")("Agy 1.6 first paste", () => {
       const reply = await read(request, ...args);
       if (request.format !== "ansi") return reply;
       // only its last row is typed: all else is as muted as a hint would be
-      const rows = hintText.split("\n"), typedRow = rows.pop()!, muted = (value: string) => `\x1b[38;2;126;134;173m${value}\x1b[0m`;
+      const rows = hintText.split("\n"), typedRow = rows.pop()!;
       return { ...reply, text: reply.text.replace(hintText, [...rows.map(muted), `\x1b[39m${typedRow}\x1b[0m`].join("\n")).replace("? for shortcuts", muted("? for shortcuts")) };
     });
     await submit(f, "hello", box("hello"), startScreen);

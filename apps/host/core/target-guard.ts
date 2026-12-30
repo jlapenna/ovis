@@ -9,7 +9,7 @@
  */
 import type { HerdrPane } from "../../../packages/protocol/protocol.ts";
 import { OVIS_CODEX_SOURCE } from "../../../packages/protocol/live-session.ts";
-import { agyFirstVisit, agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.ts";
+import { agyFirstVisitEmpty, agyOwnsPane, agyVisit, releaseAgyPane } from "../agents/agy/agy-store.ts";
 import { claudeGeneration, claudeWriteTarget, localClaude } from "../agents/claude/claude-selection.ts";
 import { codexResumeHint, type CodexResumeHint } from "../agents/codex/codex-resume-hint.ts";
 import { codexDisagrees, confirmCodexMessage } from "../agents/codex/codex-send.ts";
@@ -105,10 +105,9 @@ export function verifyAgyArrival(
     return;
   }
   if (identity.agent === "agy" && currentVisit !== submitted.agyVisit) {
-    // A brand-new pane never yet visited before this submit arrived (`submitted.agyVisit === undefined`)
-    // mints its initial empty visit during `currentIdentity` when the Agy in front has begun no conversation.
-    // A visit made while the submit waited, of a conversation Agy has left since, is not that one.
-    if (submitted.agyVisit === undefined && agyFirstVisit(submitted.paneId) === currentVisit && identity.agySelection?.startsWith("unwritten:agy:")) {
+    // A pane nobody had looked at gets its first visit from this submit's own look (`currentIdentity`): no change of
+    // target. Where Agy held and left a conversation while the submit waited, the visit is a later one, and refused.
+    if (submitted.agyVisit === undefined && agyFirstVisitEmpty(submitted.paneId) && identity.agySelection?.startsWith("unwritten:agy:")) {
       return;
     }
     throw withCheck(new HerdrError(TARGET_CHANGED_FAULT.code, TARGET_CHANGED_FAULT.message), "agy-visit-changed");
