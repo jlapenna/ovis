@@ -838,9 +838,8 @@ describe("starts at the same moment", () => {
   it("take a recorded server for the one of a URL on its port, a scheme's own port included, and on no other", () => {
     const { server } = recordedSleeper(() => null);
     try {
-      const reading = readProcessBirth(server.pid!);
       const proved = (port: number, url: string) => {
-        writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid: server.pid, birth: reading.state === "identified" ? reading.birth : null, port }));
+        recordStarted(join(scratch, "state"), server.pid!, port);
         const script = `import { settleRequestedStateDir } from ${JSON.stringify(join(import.meta.dir, "plugin-context.ts"))}; import { provedServerAt } from ${JSON.stringify(join(import.meta.dir, "plugin-record.ts"))}; settleRequestedStateDir(${JSON.stringify(join(scratch, "state"))}); console.log(provedServerAt(${JSON.stringify(url)}));`;
         return Bun.spawnSync([process.execPath, "-e", script]).stdout.toString().trim();
       };
@@ -1370,13 +1369,13 @@ describe("stop", () => {
   }, 30_000);
 });
 
-/** The pid and owner record a start writes for the server it spawned (the pid and its birth). */
-function recordStarted(dir: string, pid: number): void {
+/** The pid and owner record a start writes for the server it spawned (the pid and its birth, and the port where a test needs it). */
+function recordStarted(dir: string, pid: number, port?: number): void {
   const reading = readProcessBirth(pid);
   if (reading.state !== "identified") throw new Error(`no birth for ${pid}: ${reading.state}`);
   mkdirSync(dir, { recursive: true });
   writeFileSync(join(dir, "server.pid"), `${pid}\n`);
-  writeFileSync(join(dir, "server.owner"), JSON.stringify({ pid, birth: reading.birth }));
+  writeFileSync(join(dir, "server.owner"), JSON.stringify({ pid, birth: reading.birth, port }));
 }
 
 describe("the state dir when run by hand", () => {
@@ -1486,13 +1485,7 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
     try {
       settings(ovis.port);
       // an answer in Ovis's shape is not enough: with no record of this account's own server there, the token stays here
-      const record = (port: number | undefined, pid = process.pid) => {
-        const reading = readProcessBirth(process.pid);
-        if (reading.state !== "identified") throw new Error("this test has no birth");
-        mkdirSync(join(scratch, "state"), { recursive: true });
-        writeFileSync(join(scratch, "state", "server.pid"), `${process.pid}\n`);
-        writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid, birth: reading.birth, port }));
-      };
+      const record = (port: number | undefined) => recordStarted(join(scratch, "state"), process.pid, port);
       const kept = async () => {
         const { err } = await run("sdk", none, { args: LIST });
         expect(JSON.parse(err).error).toMatchObject({ code: "host_unverified", message: expect.stringContaining("not the one this account started") });
@@ -1501,7 +1494,9 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       await kept();
       record(stray.port);
       await kept();
-      record(ovis.port, process.pid + 1);
+      record(ovis.port);
+      const ownerFile = join(scratch, "state", "server.owner");
+      writeFileSync(ownerFile, JSON.stringify({ ...JSON.parse(readFileSync(ownerFile, "utf8")), pid: process.pid + 1 }));
       await kept();
       record(ovis.port);
 
@@ -1553,11 +1548,7 @@ describe("ovis sdk and ovis mcp in a terminal of an Ovis", () => {
       while (asked === 0 && Date.now() < deadline) await Bun.sleep(25);
       expect(asked).toBeGreaterThan(0);
       ovis = hostAt("ovis", 0, sent);
-      const birth = readProcessBirth(process.pid);
-      if (birth.state !== "identified") throw new Error("this test has no birth");
-      mkdirSync(join(scratch, "state"), { recursive: true });
-      writeFileSync(join(scratch, "state", "server.pid"), `${process.pid}\n`);
-      writeFileSync(join(scratch, "state", "server.owner"), JSON.stringify({ pid: process.pid, birth: birth.birth, port: ovis.port }));
+      recordStarted(join(scratch, "state"), process.pid, ovis.port);
       settings(ovis.port, "NEW_TOKEN");
       while (!sent.some((line) => line.endsWith("Bearer NEW_TOKEN")) && Date.now() < deadline) await Bun.sleep(25);
       expect(sent.join("\n")).toContain("Bearer NEW_TOKEN");

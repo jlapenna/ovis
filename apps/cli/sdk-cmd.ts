@@ -76,15 +76,14 @@ export function parseRestartWait(value: string): number {
 /**
  * The client of a command. With neither --url nor OVIS_URL, its host is its own Ovis (`ownHost`, as `ovis status` finds
  * it); where a host is named, nothing local is looked up, so a settings file that cannot be read never stops it, and the
- * ambient host stays OVIS_URL or the loopback default. A host a command found
- * (PORT, the port a start kept, the default) is sent the environment's token, or else
- * the one in its own settings (`ownToken`), only after it answered as an Ovis, and the settings' only while it is also the
- * server this account recorded, asked as
- * `ovis status` asks it (bridgeHealth) with no token, no proxy and no redirect, and the requests then go to it the same
- * direct way. It is asked before the client is handed out and, while it has not answered so, again before each request
- * and each socket: a command starts with Ovis down, and its requests fail until
- * Ovis answers, with host_unverified. A request that fails to reach it, and a socket
- * to it that closes or fails, has it asked again. A shape check, not a proof: it keeps the token from another program on
+ * ambient host stays OVIS_URL or the loopback default. A host a command found (PORT, the port a start kept, the
+ * default) is sent a token only after it answered as an Ovis, asked as `ovis status` asks it (bridgeHealth) with no
+ * token, no proxy and no redirect, and the requests then go to it the same direct way. The token is the environment's,
+ * or else the one in its own settings (`ownToken`), which also needs the host to be the server this account recorded.
+ * The host is asked before the client is handed out and, while it has not answered so, again before each request and
+ * each socket: a command starts with Ovis down, and its requests fail until Ovis answers, with host_unverified. A
+ * request that fails to reach it, and a socket to it that closes or fails, has it asked again. For the environment's
+ * token this is a shape check, not a proof: it keeps the token from another program on
  * a port named by mistake, not from one that answers as an Ovis, nor from one that took the port between two requests.
  *
  * A call that loses its Ovis waits for it at the same address (packages/sdk/restart.ts), for `restartWaitMs` where the
@@ -116,23 +115,22 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
   const transport = createHttpTransport(connection);
   const direct = (init?: RequestInit) => ({ ...init, proxy: false, redirect: "error" as const });
   const { bridgeAnswer } = await import("./plugin-server.ts");
-  let last: Awaited<ReturnType<typeof bridgeAnswer>> = null;
+  // `unproved`: an Ovis answered, but not the recorded server the settings' token is for
+  let last: Awaited<ReturnType<typeof bridgeAnswer>> | "unproved" = null;
   const barred = () => last === "barred" ? networkForbidden(transport.baseUrl) : null;
-  let unproved = false;
-  const unverified = () => barred() ?? (unproved ? new OvisError({
+  const unverified = () => barred() ?? new OvisError({
     kind: "unreachable",
     code: "host_unverified",
-    message: `The Ovis at ${transport.baseUrl} is not the one this account started, so its settings' token was not sent there.`,
-    hint: "Restart Ovis, or set OVIS_TOKEN for this command.",
-    details: { answered: true },
-  }) : new OvisError({
-    kind: "unreachable",
-    code: "host_unverified",
-    message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
-    hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
+    ...(last === "unproved" ? {
+      message: `The Ovis at ${transport.baseUrl} is not the one this account started, so its settings' token was not sent there.`,
+      hint: "Restart Ovis, or set OVIS_TOKEN for this command.",
+    } : {
+      message: `Nothing answered as an Ovis at ${transport.baseUrl}, so the token was not sent there.`,
+      hint: "Start or update Ovis, or name its host with --url or OVIS_URL.",
+    }),
     // another program holds the port: no restart of Ovis to wait for (packages/sdk/transport.ts awayAtAddress)
-    ...(last === "stranger" ? { details: { answered: true } } : {}),
-  }));
+    ...(last === "stranger" || last === "unproved" ? { details: { answered: true } } : {}),
+  });
   let verified = false;
   let asking: Promise<boolean> | null = null;
   // a record that a stop removes as it is read proves nothing, and is asked for again
@@ -144,8 +142,7 @@ export async function commandClient(flags: ConnectionFlagInput, deps: SdkCommand
       const ovis = answered && proved();
       if (asking === asked) {
         verified = ovis;
-        last = answer;
-        unproved = answered && !ovis;
+        last = answered && !ovis ? "unproved" : answer;
         if (!verified) asking = null;
       }
       return ovis;
