@@ -146,8 +146,11 @@ it("follows the live thread across identical screens without scanning or authori
     expect((await chats.read("p")).from).toBe("screen");
     expect(reads).toEqual([a, b, a]);
     expect(scans).toBe(0);
-    expect(chats.selection("p")).toBe("");
+    // the list tells the one from the other, or it would keep the title of the one before
+    expect(chats.selection("p")).toBe(first.conversation!);
     switchDuringRead = false;
+    await chats.read("p");
+    expect(chats.selection("p")).toBe(next.conversation!);
     selected = a;
     expect(await chats.hasLeft("p", first.conversation)).toBe(true);
     // The text would authorize b, but the live thread has switched back to a.
@@ -158,7 +161,7 @@ it("follows the live thread across identical screens without scanning or authori
     expect(chats.selection("p")).toBe(next.conversation!);
     selected = a;
     expect((await chats.read("p")).conversation).toBe(first.conversation);
-    expect(chats.selection("p")).toBe("");
+    expect(chats.selection("p")).toBe(first.conversation!);
   } finally { Object.assign(agent, { records: original }); }
 });
 
@@ -208,6 +211,27 @@ it("drops what a record says of its work, end and title when the live thread swi
       { plan: [], tasks: [] }, null, null, { entries: [], background: "unknown" },
     ]);
   } finally { Object.assign(agent, { records: original }); }
+});
+
+it("shows neither the queue nor the limit of a conversation that the pane left during the read", async () => {
+  const agent = agentOf("codex")!, original = { ...agent }, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl", at = Date.now() + 60_000;
+  let selected = a, switches = false;
+  Object.assign(agent, { readsNow: () => false, records: {
+    of: async () => [a], mark: async () => "1", work: async () => ({ calls: new Map(), queue: () => ["Go on"], tasks: () => [] }),
+    read: async (_: string, from?: object) => { if (from && switches) selected = b; return { entries: [{ type: "note", id: "1", at: null, text: "Limit", limit: { opens: at - 1_000 } }], shown: ["Limit"], before: null, after: "2" }; },
+  } });
+  try {
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => "Limit",
+      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+      displayed: async () => { const record = selected; return { record, check: async () => selected === record }; },
+    } as unknown as Runtime), { conversation } = await chats.read("p");
+    chats.later = new Map([["p", { conversation: conversation!, entry: "1", at }]]);
+    expect(await chats.read("p")).toMatchObject({ from: "record", later: at, queue: ["Go on"] });
+    switches = true;
+    const left = await chats.read("p");
+    expect([left.from, left.later, left.queue]).toEqual(["screen", undefined, undefined]);
+  } finally { Object.assign(agent, original); }
 });
 
 it("uses the lowest interactive Codex rollout when an older one remains open", async () => {

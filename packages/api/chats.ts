@@ -45,6 +45,8 @@ export class Chats {
   /** A briefly lost lock freezes the last confirmed page. Never reread a file
    * someone else may now be writing, or let it confirm an outgoing message. */
   #pages = new Map<string, Chat>();
+  /** By pane, the conversation that its display named last. It tells the list apart from the one before, and never authorizes anything. */
+  #views = new Map<string, { conversation: string; order: number }>();
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
   #known = new Map<string, { record: string | undefined; sure: boolean; begun?: string; as?: string; order: number; agent: string; pid: number | undefined; mark: string; busy: boolean; at: number; /** When its program itself proved it last. */ proven?: number }>();
   /** By pane, how all that tells its record stood at the last look, since when, and what was found: only where that was certain. `shows`: what may change within a turn. */
@@ -134,6 +136,11 @@ export class Chats {
     // A display identity names the file directly. Never seed the send or
     // ownership caches from it, even when a single text candidate would fit.
     const view = !beside && pid !== undefined ? await this.runtime.displayed?.(pane, agent.id, pid).catch(() => null) : undefined;
+    if (!beside && pid !== undefined && (this.#views.get(pane)?.order ?? 0) < order) {
+      if (view === undefined || isNew) this.#views.delete(pane);
+      // for a moment without an ID the list keeps what it knows of the last one
+      else if (view) this.#views.set(pane, { conversation: nameOf(view.record), order });
+    }
     if (view === null ? !(fresh && said && named) : view !== undefined && !fresh) {
       if (last && newest() && (!same || !view || view.record !== known)) {
         this.#known.delete(pane);
@@ -208,17 +215,18 @@ export class Chats {
     }
     // nothing is said where a limit that it met since then lasts longer
     const waits = later && chat?.conversation === later.conversation && ((await limitOf(chat, later.entry))?.opens ?? Infinity) < later.at;
-    const beside = {
-      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...clearing(agent, end) && { clears: true as const }, ...chat && await this.#queueOf(pane, end, agent, found.processes, chat),
-      ...agent?.staysPut?.(end) ? { later: null } : waits && { later: later.at },
+    const shown = {
+      ...agent?.models && found.program && { program: found.program }, ...agent?.queued?.(end) && { waits: true as const }, ...clearing(agent, end) && { clears: true as const }, ...agent?.staysPut?.(end) && { later: null },
     };
+    const beside = { ...chat && await this.#queueOf(pane, end, agent, found.processes, chat), ...waits && { later: later.at }, ...shown };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
     const pending = chat && page(chat.records, chat.record, chat.conversation, { conversation, before, after });
     const saved = await (chat?.check ? pending?.catch(() => null) : pending);
-    if (!saved || !chat || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...beside };
+    // what its record says of a queue or a limit goes with the page
+    if (!saved || !chat || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...shown };
     const { runs, ...told } = saved;
     const result: Chat = { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
-    if (!chat.check && told.fresh && this.#known.get(pane)?.proven !== undefined && this.selection(pane) === told.conversation) {
+    if (!chat.check && told.fresh && this.#known.get(pane)?.proven !== undefined && this.#selected(pane) === told.conversation) {
       if (this.#pages.size >= WATCHED && !this.#pages.has(pane)) this.#pages.delete(this.#pages.keys().next().value!);
       this.#pages.set(pane, result);
     }
@@ -268,7 +276,7 @@ export class Chats {
       // different selection that appeared while the action was in flight.
       const prior = before?.begun ?? (before?.sure && before.record ? before.as ?? nameOf(before.record) : undefined);
       return (conversation === null && selected !== undefined) || selected !== prior ||
-        (current !== undefined && (this.selection(pane) || undefined) !== selected);
+        (current !== undefined && (this.#selected(pane) || undefined) !== selected);
     }
     // Stop alone can interrupt the work visible on the frozen page. It has
     // no text to deliver and still requires the very same foreground process.
@@ -276,19 +284,19 @@ export class Chats {
       current.record === before.record && held === conversation && !current.sure && !current.begun) return false;
     // What names a conversation goes only where something says that this one is open: its proof, its words, or, where
     // several account for the screen, that the lowest lines are its own.
-    return (selected ?? likely) !== conversation || (current?.sure === true && this.selection(pane) !== conversation);
+    return (selected ?? likely) !== conversation || (current?.sure === true && this.#selected(pane) !== conversation);
   }
 
   /** Two short turns can leave the same terminal and the same status. In a record proven by the
    * program, remember where it ends before Enter. Only a new user entry there can confirm the send. */
   async confirmation(pane: string, conversation: string, words: string, prior: readonly string[]): Promise<(() => Promise<boolean>) | undefined> {
     const before = this.#known.get(pane);
-    if (!before?.record || before.pid === undefined || !before.sure || before.proven === undefined || this.selection(pane) !== conversation) return;
+    if (!before?.record || before.pid === undefined || !before.sure || before.proven === undefined || this.#selected(pane) !== conversation) return;
     const { agent, pid, record } = before, records = agentOf(agent)?.records;
     if (!records) return;
     const still = (): boolean => {
       const now = this.#known.get(pane);
-      return now?.sure === true && now.proven !== undefined && now.pid === pid && now.agent === agent && now.record === record && this.selection(pane) === conversation;
+      return now?.sure === true && now.proven !== undefined && now.pid === pid && now.agent === agent && now.record === record && this.#selected(pane) === conversation;
     };
     const known = (await records.read(record))?.entries ?? [], last = known.at(-1);
     if (!last || !still()) return;
@@ -460,12 +468,16 @@ export class Chats {
     return await current(chat) ? { conversation: chat.conversation, ...result } : null;
   }
 
-  /** Part of the list's cache key. A title, end of turn and last words are
-   * properties of one conversation, even where the runtime's mark stayed put. */
-  selection(pane: string): string {
+  /** The conversation that its proof or its text gave the pane; empty for one that only the display names. */
+  #selected(pane: string): string {
     const known = this.#known.get(pane);
     return known?.begun ?? (known?.sure && known.record ? known.as ?? nameOf(known.record) : "");
   }
+
+  /** Part of the list's cache key. A title, end of turn and last words are
+   * properties of one conversation, even where the runtime's mark stayed put.
+   * Where neither proof nor text gave one, it is the one that the display names. */
+  selection(pane: string): string { return this.#selected(pane) || (this.#views.get(pane)?.conversation ?? ""); }
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
@@ -479,6 +491,7 @@ export class Chats {
       }).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));
+    for (const pane of this.#views.keys()) if (!panes.includes(pane)) this.#views.delete(pane);
     return new Map(marks.flat());
   }
 
