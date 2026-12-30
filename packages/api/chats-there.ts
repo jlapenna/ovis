@@ -41,7 +41,10 @@ export class ChatsThere {
   async chat(pane: string, from: Omit<From, "once">): Promise<Chat | null> {
     const order = ++this.#asked;
     let chat: Chat | null;
-    try { chat = await this.read(pane, { ...from }); } catch (error) {
+    try {
+      chat = await this.read(pane, { ...from });
+      if (from.before !== undefined && chat?.from !== "record") throw unread();
+    } catch (error) {
       const known = this.#of(pane);
       this.#tryAgain(known, Date.now() + NONE_MS);
       // a line that fails for a moment changes nothing of what somebody has there, nor of what waits beside it
@@ -92,7 +95,12 @@ export class ChatsThere {
   #tryAgain(known: Known, at: number | null): void { if (known.again || at !== null) known.again = { at, times: known.again?.times ?? 0 }; }
 
   /** null where no Ovis there can read it, or it has none. It fails where the machine, or its Ovis, does not answer just now. */
-  async read(pane: string, asked: Record<string, string | undefined>): Promise<Chat | null> { return this.#json<Chat>({ pane, query: queryOf(asked) }); }
+  async read(pane: string, asked: Record<string, string | undefined>): Promise<Chat | null> {
+    const got = await this.#ask({ pane, query: queryOf(asked) });
+    // it answers 404 also for a record that it could not read just now
+    if (got && got.status !== 200) throw unread();
+    return got && JSON.parse(got.bytes.toString("utf8")) as Chat;
+  }
   async detail(pane: string, entry: string, asked: Record<string, string | undefined>): Promise<Detail | null> { return this.#json<Detail>({ pane, entry, query: queryOf(asked) }); }
   async picture(pane: string, entry: string, n: number, asked: Record<string, string | undefined>): Promise<Picture | null> {
     const got = await this.#ask({ pane, entry, n, query: queryOf(asked) });

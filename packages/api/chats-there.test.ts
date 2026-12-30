@@ -60,12 +60,14 @@ it("leaves what somebody reads as it is while the line fails", async () => {
 });
 
 it("fails for a page before that cannot be read, and shows no terminal in its place", async () => {
-  let up = true;
-  const { chats } = lab(() => up ? told(JSON.stringify(page("c1", { before: "older" }))) : failed(3));
-  await chats.read("t1");
-  up = false;
-  await expect(chats.read("t1", { conversation: "c1", before: "older" })).rejects.toThrow("did not read it");
-  expect((await chats.read("t1", { conversation: "c1", after: "9" })).conversation).toBe("c1");
+  for (const [no, stays] of [[failed(3), "c1"], [told("{}", { status: 404 }), "c1"], [failed(127), null], [{ code: 0, out: Buffer.from('{"off":true}\n'), cut: false }, null]] as const) {
+    let up = true;
+    const { chats } = lab(() => up ? told(JSON.stringify(page("c1", { before: "older" }))) : no);
+    await chats.read("t1");
+    up = false;
+    await expect(chats.read("t1", { conversation: "c1", before: "older" })).rejects.toThrow("did not read it");
+    expect((await chats.read("t1", { conversation: "c1", after: "9" })).conversation).toBe(stays);
+  }
 });
 
 it("goes by what was asked last, though an earlier answer comes after it", async () => {
@@ -89,7 +91,7 @@ it("takes no answer that is too much, also where its last part makes it so", asy
 
 it("tells of itself when a machine that could not be read is worth another try, though its terminal stands still", async () => {
   const start = Date.now();
-  for (const [none, first] of [[failed(127), false], [failed(3), false], [failed(3), true]] as const) {
+  for (const [none, first] of [[failed(127), false], [failed(3), false], [failed(3), true], [told("{}", { status: 404 }), true]] as const) {
     let up = first, at = start;
     const { chats, asked } = lab(() => up ? told(JSON.stringify(page("c1"))) : none), after = (ms: number): void => { setSystemTime(at += ms); };
     const mark = async (): Promise<string | undefined> => (await chats.marks(["t1"])).get("t1");
