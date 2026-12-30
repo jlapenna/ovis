@@ -1094,8 +1094,18 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect(await view?.check()).toBe(false);
     screen = "› Ask Codex to do anything";
     expect(await codexDisplayedThread("t1", foreground)).toBeNull();
+    for (const agent_status of ["blocked", "unknown"] as const) {
+      _pane.mockResolvedValue({ ...pane, agent_status });
+      expect(await codexDisplayedThread("t1", foreground), agent_status).toBeNull();
+    }
     writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["model"]');
-    expect(await codexDisplayedThread("t1", foreground)).toBeUndefined();
+    for (const agent_status of ["idle", "blocked", "unknown"] as const) {
+      _pane.mockResolvedValue({ ...pane, agent_status });
+      screen = "› Ask Codex to do anything";
+      expect(await codexDisplayedThread("t1", foreground), agent_status).toBeUndefined();
+      screen = footer(main);
+      expect(await codexDisplayedThread("t1", foreground), `${agent_status}, with an ID nobody configured`).toBeNull();
+    }
   });
 
   it("refuses ambiguous, stale or unconfigured status rows", async () => {

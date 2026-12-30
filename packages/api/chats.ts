@@ -68,8 +68,10 @@ export class Chats {
   constructor(private readonly runtime: Runtime) {}
 
   /** `said`: words of ours in the input. Before an action, use `fresh` to
-   * bypass cached lock answers. A display ID can veto an action, never grant it. */
-  async find(pane: string, said = "", fresh = false): Promise<Found> {
+   * bypass cached lock answers. A display ID can veto an action, never grant it.
+   * `named`: the action names a conversation. Codex can hide its ID below a draft,
+   * so once our words are there, a missing ID leaves such an action to the text. */
+  async find(pane: string, said = "", fresh = false, named = false): Promise<Found> {
     const at = Date.now(), order = ++this.#look;
     const [state, running, terminal] = await Promise.all([this.runtime.state(pane), this.runtime.running(pane), this.runtime.history(pane, LINES)]);
     const agent = state && agentOf(state.agent), records = agent?.records;
@@ -132,7 +134,7 @@ export class Chats {
     // A display identity names the file directly. Never seed the send or
     // ownership caches from it, even when a single text candidate would fit.
     const view = !beside && pid !== undefined ? await this.runtime.displayed?.(pane, agent.id, pid).catch(() => null) : undefined;
-    if (view !== undefined && !fresh) {
+    if (view === null ? !(fresh && said && named) : view !== undefined && !fresh) {
       if (last && newest() && (!same || !view || view.record !== known)) {
         this.#known.delete(pane);
         this.#still.delete(pane);
@@ -254,7 +256,7 @@ export class Chats {
     // An unnamed action on an unproven pane follows the terminal's ordinary
     // path. A prior proof still protects an unnamed action from a switch.
     if (conversation == null && !before?.proven && !check.program) return !(await this.runtime.state(pane))?.agent;
-    const { agent, program, processes, chat, disputed, likely, begun, held } = await this.find(pane, said, true);
+    const { agent, program, processes, chat, disputed, likely, begun, held } = await this.find(pane, said, true, !!conversation);
     if (!agent || (check.program && program && program !== check.program)) return true;
     if (conversation == null && !before?.proven && !check.program) return false;
     const current = this.#known.get(pane);
@@ -314,6 +316,7 @@ export class Chats {
     const { chat, folder } = await this.find(pane);
     if (!chat?.sure) return null;
     const title = (await chat.records.about(chat.record))?.title;
+    if (!await current(chat)) return null;
     const words = title ? besideFiles(title, folder) : "";
     return { record: chat.record, title: words && !/^[/!]/.test(words) ? words : null };
   }
@@ -348,7 +351,8 @@ export class Chats {
     const { entries, wrote } = kept?.mark === mark ? kept : (await records.read(record))!;
     this.#ends.set(pane, { mark, entries, wrote });
     const told = work ? await records.work?.(record) : undefined;
-    return { entries, wrote, ...told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0) };
+    const goesOn = told?.goesOn(told.goesOn().background === true ? await this.#startOf(pane, processes) : 0);
+    return await current(chat) ? { entries, wrote, ...goesOn } : { entries: [], background: "unknown" };
   }
 
   /**
@@ -378,7 +382,7 @@ export class Chats {
   /** The tools its agent has called that have not answered yet, and whether anything waits for it; null where it is not certain which record is its own. */
   async calls(pane: string): Promise<{ calls: string[]; waits: boolean } | null> {
     const { chat } = await this.find(pane), work = chat?.sure && await chat.records.work?.(chat.record);
-    return work ? { calls: [...work.calls.values()], waits: work.queue().length > 0 } : null;
+    return work && await current(chat!) ? { calls: [...work.calls.values()], waits: work.queue().length > 0 } : null;
   }
 
   /** What waits for the agent, and whether it can read that at once. */
@@ -394,12 +398,13 @@ export class Chats {
     const tasks = (await this.#tasksOf(pane, processes, chat)).filter(({ state, ended }) => state === "runs" || (ended ?? now) > now - RECENT_MS);
     const pages = wanted ? await chat.records.pages?.(chat.record) ?? [] : [], bytes = await chat.records.size?.(chat.record);
     const sides = asked ? await chat.records.sides?.(chat.record) : undefined;
-    return { ...pages.length > 0 && { pages }, ...sides && (sides.sides.length > 0 || sides.more) && { sides }, ...told.goal && { goal: told.goal }, ...(bytes !== undefined || told.worked > 0) && { spent: { worked: told.worked, whole: told.whole, ...bytes !== undefined && { bytes } } }, plan: told.plan, tasks: await Promise.all(tasks.map(async (task): Promise<Task> => {
+    const given = { ...pages.length > 0 && { pages }, ...sides && (sides.sides.length > 0 || sides.more) && { sides }, ...told.goal && { goal: told.goal }, ...(bytes !== undefined || told.worked > 0) && { spent: { worked: told.worked, whole: told.whole, ...bytes !== undefined && { bytes } } }, plan: told.plan, tasks: await Promise.all(tasks.map(async (task): Promise<Task> => {
       const { records } = chat, record = await records.helper?.(chat.record, task.id);
       if (!record) return task;
       const { step, ...runs } = steps ? await this.#does(records, record).catch(() => ({ step: undefined })) : { step: undefined };
       return { ...task, talks: true, ...runs, ...step !== undefined && task.state === "runs" && { step } };
     })) };
+    return await current(chat) ? given : { tasks: [], plan: [] };
   }
 
   async #tasksOf(pane: string, processes: Running["processes"], { records, record }: Shown): Promise<Task[]> {

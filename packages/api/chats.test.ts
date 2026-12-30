@@ -162,6 +162,54 @@ it("follows the live thread across identical screens without scanning or authori
   } finally { Object.assign(agent, { records: original }); }
 });
 
+it("sends only where Chat shows it while the live thread cannot be told", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", words = "Look at the login page";
+  let selected: string | null = a;
+  Object.assign(agent, { records: { of: async () => [a], mark: async () => "1", read: async () => ({ entries: [{ type: "text", id: "1", at: null, text: words }], shown: [words], before: null, after: "2" }) } });
+  try {
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
+      history: async () => words + "\n› Ask Codex to do anything",
+      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+      displayed: async () => selected === null ? null : { record: selected, check: async () => true },
+    } as unknown as Runtime), { conversation } = await chats.read("p"), { program } = await chats.find("p");
+    expect(await chats.hasLeft("p", conversation)).toBe(false);
+    selected = null;
+    // the draft that was just typed hides the ID: the check before it had seen it
+    expect(await chats.hasLeft("p", conversation, "Fix it")).toBe(false);
+    // before that, words alone do not say that this conversation is open
+    expect(await chats.hasLeft("p", conversation)).toBe(true);
+    // Chat shows the terminal, and what is sent from there names no conversation
+    expect((await chats.read("p")).from).toBe("screen");
+    for (const said of ["", "Fix it"]) expect(await chats.hasLeft("p", null, said, { program })).toBe(false);
+  } finally { Object.assign(agent, { records: original }); }
+});
+
+it("drops what a record says of its work, end and title when the live thread switches during the read", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl";
+  let selected = a, switches = false;
+  const then = <T>(value: T): T => { if (switches) selected = b; return value; };
+  Object.assign(agent, { records: {
+    of: async () => [a, b], mark: async () => "1", about: async () => then({ title: "The login" }),
+    read: async () => then({ entries: [{ type: "text", id: "1", at: null, text: "Done" }], shown: ["Done"], before: null, after: "2" }),
+    work: async () => then({ calls: new Map([["1", "Bash"]]), queue: () => [], tasks: () => [], plan: [{ text: "Fix it", state: "runs" }], worked: 0, whole: true, goesOn: () => ({ background: false }) }),
+  } });
+  try {
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => "Done",
+      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+      displayed: async () => { const record = selected; return { record, check: async () => selected === record }; },
+    } as unknown as Runtime);
+    const asks = [() => chats.work("p"), () => chats.calls("p"), () => chats.called("p"), () => chats.last("p", true)];
+    const told: unknown[] = [];
+    for (switches of [false, true]) for (const ask of asks) { selected = a; told.push(await ask()); }
+    expect(told).toMatchObject([
+      { plan: [{ text: "Fix it" }] }, { calls: ["Bash"] }, { record: a, title: "The login" }, { entries: [{ text: "Done" }] },
+      { plan: [], tasks: [] }, null, null, { entries: [], background: "unknown" },
+    ]);
+  } finally { Object.assign(agent, { records: original }); }
+});
+
 it("uses the lowest interactive Codex rollout when an older one remains open", async () => {
   const codex = agentOf("codex")!, original = codex.records!, a = "/tmp/codex-old.jsonl", b = "/tmp/codex-new.jsonl";
   const records = {

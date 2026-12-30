@@ -99,7 +99,10 @@ export async function codexThreadView(pane: HerdrPane, hint: CodexResumeHint | n
 }
 
 async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, launch: DisplayLaunch, identityOnly = false): Promise<DisplayRollout | null | undefined> {
-  if (!isAgentAtRest(pane.agent_status) && pane.agent_status !== "working") return null;
+  // A dialog can hide the status line, so nothing shown then names the thread. Whether
+  // this launch has an identity at all can still be told, once no line is on screen.
+  const readable = isAgentAtRest(pane.agent_status) || pane.agent_status === "working";
+  if (!readable && !identityOnly) return null;
   const { owner, args, writers } = launch;
   const { pid, birth, home } = owner;
   try {
@@ -124,7 +127,7 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
     const columns = codexColumns(live);
     const status = codexDisplayStatus(live, columns, pane.grid?.cols);
     if (status !== undefined) {
-      if (!status || !statusConfigured(home, args, status)) return null;
+      if (!readable || !status || !statusConfigured(home, args, status)) return null;
       const view = await loadedCodexView(home, { status, pane, hint: hint?.threadId, writers }, pid);
       if (!view || processStartIdentity(pid) !== birth) return null;
       if (writers) {
