@@ -21,6 +21,8 @@ test("a site stands in Ovis only where the PC lists its origin and the browser s
   // http in https, and Ovis in Ovis
   expect(framedSite("http://nas.example:5000/", sites, at("https://home.example"))).toBeNull();
   expect(framedSite("https://wiki.example.com/", sites, at("https://wiki.example.com"))).toBeNull();
+  // on another device `localhost` is that device: such a page is reached under the name of the PC
+  expect(framedSite("http://localhost:5173/app", ["http://localhost:5173"], home)).toBeNull();
 });
 
 test("two pages are of one site by scheme, host and port", () => {

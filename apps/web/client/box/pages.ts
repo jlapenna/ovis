@@ -47,10 +47,10 @@ function siteOf(typed: string): string | null {
   return url.href;
 }
 
-/** The site at `href` where the PC that gave this device Ovis lists it, and the browser shows it inside this one. */
+/** The site at `href` where the PC that gave this device Ovis lists it, and the browser shows it inside this one. A page of that PC is none, listed or not: `reached` finds it. */
 export function framedSite(href: string, sites: readonly string[] | undefined, app: App): string | null {
   const url = read(href);
-  return url && !url.username && !url.password && sites?.includes(url.origin) && url.origin !== app.origin && !(app.protocol === "https:" && url.protocol === "http:") ? url.href : null;
+  return url && !isLocalPage(href) && !url.username && !url.password && sites?.includes(url.origin) && url.origin !== app.origin && !(app.protocol === "https:" && url.protocol === "http:") ? url.href : null;
 }
 
 /** Whether both are pages of one site. */

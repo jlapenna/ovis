@@ -3,6 +3,7 @@ import { type ReactNode, useState } from "react";
 import { Awaited } from "../awaited.tsx";
 import { useBesideIt } from "../handed.ts";
 import { later } from "../later.ts";
+import { useNarrow } from "../parts.tsx";
 import { pcOf, showsPages } from "../pcs.ts";
 import { touch } from "../settings.ts";
 import { use } from "../used.ts";
@@ -22,7 +23,7 @@ function BrowserBox(given: BoxProps & { empty?: ReactNode }) {
 
 /** A page that a program on the PC serves, such as the site an agent works on; and where none is named, on a computer the one in the PC's browser. */
 export function WebBox({ at, ...given }: BoxProps & { at: string }) {
-  const { pc, pane, ends } = given, beside = useBesideIt(pc, pane.id), [loads, setLoads] = useState(0), [typed, setTyped] = useState(""), [wrong, setWrong] = useState(false), frame = useGuarded();
+  const { pc, pane, ends } = given, beside = useBesideIt(pc, pane.id), narrow = useNarrow(), [loads, setLoads] = useState(0), [typed, setTyped] = useState(""), [wrong, setWrong] = useState(false), frame = useGuarded();
   // the servers of another PC are not reached from here
   const name = at === NO_PAGE ? t.webPage : at.replace(/^https?:\/\//i, "").replace(/\/$/, ""), near = SERVED && pc.address === "";
   if (at === NO_PAGE && !touch && !pc.watch) {
@@ -39,8 +40,8 @@ export function WebBox({ at, ...given }: BoxProps & { at: string }) {
   const site = near && framedSite(at, pcOf(pc)?.frames, location), page = site ? { url: site, framed: true } : near ? reached(at, location) : null;
   // the browser of the PC reaches it, where no page of the agent's is in its place
   const inBrowser = showsPages(pc) && !beside && !pane.page?.driven && <button type="button" {...use("web_in_browser")} className="mx-auto mt-3 block text-accent" onClick={() => { wanted.set(`${pc.address}|${pane.id}`, at); ends.show(BROWSER); }}>{t.inBrowserOf(pc.name)}</button>;
-  // an agent drives a copy of its own of a listed site: that is what there is to see until it is through, and the person's page waits behind it as they left it
-  const driven = !!site && showsPages(pc) && !beside && pane.page?.driven !== undefined && isOneSite(pane.page.url, site);
+  // an agent drives a copy of its own of a listed site. That one comes in a box of its own (arrives.ts); without room for two it is what there is to see until the agent is through, and the person's page waits behind it as they left it
+  const driven = narrow && !!site && showsPages(pc) && pane.page?.driven !== undefined && isOneSite(pane.page.url, site);
   const alone = page && <a {...use("web_open_alone")} href={page.url} target="_blank" rel="noreferrer" className="text-accent">{t.openAlone}</a>;
   return <>{driven && <BrowserBox {...given} />}<div className={driven ? "hidden" : "contents"}><Frame icon={Globe} name={name} is="web_page" {...ends} tools={page && <>
     {page.framed && <button type="button" {...use("web_reload")} className={TOOL} aria-label={t.reload} title={t.reload} onClick={() => setLoads(loads + 1)}><RotateCw size={16} /></button>}

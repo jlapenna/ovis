@@ -9,6 +9,18 @@ import { box, gone, see, tap, until, type Ways } from "./ways.ts";
 import { DEVICES, type } from "./ways.typing.ts";
 
 const PC = { size: { width: 1440, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
+/** Opens a site that the PC lists, and writes something into its page. */
+async function listed(page: Page, pc: ScriptedPc, open: (path: string) => Promise<void>): Promise<Locator> {
+  await page.context().route("https://jobs.example.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<input aria-label='Notes'>" }));
+  browses(pc);
+  pc.put({ ...pc.entities.get("pc") as Pc, frames: [new URL(SITE).origin] });
+  await open(`/pane/pay/web/${encodeURIComponent(SITE)}`);
+  // where there is room for a box beside the pane it goes on in there, and loads once more
+  const notes = page.frameLocator(page.viewportSize()!.width > 768 ? "[data-box] iframe" : "iframe").getByRole("textbox", { name: "Notes" });
+  // as the pane opens its terminal takes the keyboard, and with it what is written just then
+  await until(async () => { await notes.fill("ask about the team"); return await notes.inputValue() === "ask about the team"; });
+  return notes;
+}
 const SITE = "https://jobs.example.com/apply", PLACE = "/pane/pay/web/-";
 
 /** The keys that go to the page, and what shows it. */
@@ -189,14 +201,18 @@ export const BROWSER_WAYS: Ways = {
     } satisfies Ways[string]]);
   })),
 
-  "a site that the PC lists, beside a chat: while an agent drives it there is what the agent does, and then the person's page as they left it": { ...PC, async walk({ page, pc, open }) {
-    await page.context().route("https://jobs.example.com/**", (route) => route.fulfill({ contentType: "text/html", body: "<input aria-label='Notes'>" }));
-    browses(pc);
-    pc.put({ ...pc.entities.get("pc") as Pc, frames: [new URL(SITE).origin] });
-    await open(`/pane/pay/web/${encodeURIComponent(SITE)}`);
-    const notes = page.frameLocator("iframe").getByRole("textbox", { name: "Notes" });
-    await notes.fill("ask about the team");
-    const browser = await atWork(page, pc);
+  "a site that the PC lists, beside a chat: the page of an agent that drives it comes in a box of its own, and the person's stays as they left it": { ...PC, async walk({ page, pc, open }) {
+    const notes = await listed(page, pc, open), browser = await atWork(page, pc);
+    await see(picture(page));
+    await see(notes);
+    browser.put({ driven: false });
+    pc.change("pay", { page: { url: SITE, at: Date.now() } });
+    await see(notes);
+    equal(await notes.inputValue(), "ask about the team");
+  } },
+
+  "a site that the PC lists, without room for two pages: while an agent drives it there is what the agent does, and then the person's page as they left it": { ...PC, size: { width: 700, height: 900 }, async walk({ page, pc, open }) {
+    const notes = await listed(page, pc, open), browser = await atWork(page, pc);
     await see(picture(page));
     await until(async () => !await notes.isVisible());
     // what it drives elsewhere is not this page
