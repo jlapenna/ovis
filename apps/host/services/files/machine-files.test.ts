@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it, spyOn } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import * as herdr from "../../herdr/client.ts";
@@ -55,6 +55,9 @@ describe("the files of another machine of herdr-core (#4905, #4504)", () => {
     folder = join(dir, "project");
     mkdirSync(join(folder, "sub"), { recursive: true });
     mkdirSync(join(folder, ".hidden"));
+    mkdirSync(join(dir, "spaced "));
+    mkdirSync(join(dir, "locked", "in"), { recursive: true });
+    chmodSync(join(dir, "locked"), 0o600);
     writeFileSync(join(folder, "a.txt"), "hello");
     writeFileSync(join(folder, "with space.png"), PNG);
     writeFileSync(join(folder, ".env"), "secret");
@@ -66,6 +69,7 @@ describe("the files of another machine of herdr-core (#4905, #4504)", () => {
   });
   afterAll(async () => {
     for (const server of servers) await server.stop();
+    chmodSync(join(dir, "locked"), 0o700);
     rmSync(dir, { recursive: true, force: true });
   });
 
@@ -76,13 +80,15 @@ describe("the files of another machine of herdr-core (#4905, #4504)", () => {
     const create = kind === "workspace" ? workspace : tab;
     const make = (ask: ReturnType<typeof serve>, cwd: string) => ask(`/api/${kind}/create`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...target, cwd }) });
     const ask = serve(core(undefined, null, undefined, dir).hc);
-    for (const [cwd, started] of [["~", dir], ["~/project", folder], [" ~/project/sub ", join(folder, "sub")], [folder, folder], ["/gone/there", "/gone/there"]] as const) {
+    for (const [cwd, started] of [["~", dir], ["~/project", folder], ["~/project/sub", join(folder, "sub")], ["~/spaced ", join(dir, "spaced ")], [folder, folder], ["/gone/there", "/gone/there"]] as const) {
       create.mockClear();
       await make(ask, cwd);
       expect(create.mock.calls.map(([options]) => options?.cwd)).toEqual([started]);
     }
     create.mockClear();
     for (const cwd of ["~/gone", "~/project/a.txt", "~/\0"]) expect(await error(await make(ask, cwd))).toEqual([400, "invalid_cwd"]);
+    // root enters any folder
+    if (process.getuid?.() !== 0) for (const cwd of ["~/locked", "~/locked/in", "~/locked/gone"]) expect(await error(await make(ask, cwd))).toEqual([400, "permission_denied"]);
     expect(await error(await make(serve(core([]).hc), "~/project"))).toEqual([501, "unsupported"]);
     expect(create).not.toHaveBeenCalled();
   });

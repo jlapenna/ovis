@@ -41,7 +41,7 @@ const CALL_MS = 30_000;
  * - stat: the file's path, size and modification time, then its first bytes, to tell text from binary.
  * - read: the same facts, then the file, when it is at most `$4` bytes: at most one byte more is read, so a
  *   file that grew or shrank since it was sized is told by its length.
- * Exit 2: not a folder; 3: a relative path without a folder; 4: no readable file; 5: too large.
+ * Exit 2: not a folder; 6 (`folder`): one this user may not enter, or behind one; 3: a relative path without a folder; 4: no readable file; 5: too large.
  */
 const SCRIPT = `unset CDPATH
 op=$1 p=$2 base=$3
@@ -52,9 +52,12 @@ case $p in
   *) [ -n "$base" ] || exit 3; p=$base/$p ;;
 esac
 if [ "$op" = folder ]; then
-  cd -- "$p" 2>/dev/null || exit 2
-  printf '%s\\000' "$PWD"
-  exit 0
+  if cd -- "$p" 2>/dev/null; then printf '%s\\000' "$PWD"; exit 0; fi
+  while [ ! -d "$p" ]; do
+    case $p in */*) p=\${p%/*} ;; *) exit 2 ;; esac
+  done
+  [ -x "$p" ] && exit 2
+  exit 6
 fi
 if [ "$op" = list ]; then
   cd -- "$p" 2>/dev/null && [ -r . ] || exit 2
@@ -182,13 +185,13 @@ async function listFolder(hc: MachineHc, path: string, hidden: boolean, withFile
  * that machine's home here, never this PC's. Any other path goes as it is, for hc to check as it starts the shell.
  */
 export async function machineFolder(hc: MachineHc, path: string): Promise<{ path: string } | Response> {
-  const asked = path.trim();
-  if (asked !== "~" && !asked.startsWith("~/")) return { path };
+  if (path !== "~" && !path.startsWith("~/")) return { path };
   const invalid = () => badRequest("invalid_cwd", "cwd must be an existing directory");
-  if (!passable(asked)) return invalid();
+  if (!passable(path)) return invalid();
   try {
-    const { code, values } = await run(hc, ["folder", asked, null, []]);
+    const { code, values } = await run(hc, ["folder", path, null, []]);
     if (code === 2) return invalid();
+    if (code === 6) return badRequest("permission_denied", "cwd cannot be opened (EACCES)");
     if (code !== 0 || values.length !== 1) throw refusal(502, "machine_refused", "that machine did not open the folder");
     return { path: values[0]!.toString("utf8") };
   } catch (error) {
