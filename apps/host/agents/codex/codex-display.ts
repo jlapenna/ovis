@@ -140,7 +140,7 @@ async function displayRollout(pane: HerdrPane, hint: CodexResumeHint | null, lau
       }
       return { ...owner, path: view.path, view, editor: columns ? columns.focus === "side" ? columns.side : columns.main : live };
     }
-    if (identityOnly) return statusConfigured(home, args) ? null : undefined;
+    if (identityOnly) return statusConfigured(home, args) === false ? undefined : null;
     if (writers) return null;
     if (!columns && /│|Side from main thread|Ask a follow-up question/.test(live)) return null;
     const loaded = await loadedRollouts(home, "display");

@@ -121,8 +121,9 @@ function statusSettings(home: string) {
   } finally { closeSync(fd); }
 }
 
-/** The same text could be a thread name or project. Require the user to have chosen an ID. */
-export function statusConfigured(home: string, args: readonly string[], status?: CodexStatus): boolean {
+/** The same text could be a thread name or project. Require the user to have chosen an ID.
+ * Null when the settings cannot be told: they may name one. */
+export function statusConfigured(home: string, args: readonly string[], status?: CodexStatus): boolean | null {
   let override: unknown;
   for (let i = 0; i < args.length; i++) {
     const arg = args[i]!;
@@ -131,11 +132,11 @@ export function statusConfigured(home: string, args: readonly string[], status?:
     if (!option || !/^\s*tui\b/.test(option)) continue;
     const key = /^\s*tui\.([\w-]+)\s*[.=]/.exec(option)?.[1];
     if (key && key !== "status_line" && key !== "status_line_provider") continue;
-    if (!/^\s*tui\.status_line\s*=/.test(option) || override !== undefined) return false;
+    if (!/^\s*tui\.status_line\s*=/.test(option) || override !== undefined) return null;
     override = record(record(Bun.TOML.parse(option)).tui).status_line;
   }
   const file = statusSettings(home);
-  if (!file) return false;
+  if (!file) return null;
   // Codex merges its overrides key by key: the file's provider still writes the line
   const tui = override === undefined ? file : { ...file, status_line: override };
   const marker = record(tui.status_line_provider).tool === "ovis_statusline";

@@ -1180,6 +1180,13 @@ describe.skipIf(process.platform !== "linux" && process.platform !== "darwin")("
     expect(await shown()).toBeNull();
     proof.mockResolvedValue({ ...attached, argv: ["codex", "-c", 'tui.status_line=["thread-id"]'] });
     expect(await shown()).toBeNull();
+    // settings that cannot be told may name one too
+    proof.mockResolvedValue({ ...attached, argv: ["codex", "-c", 'tui.status_line=["thread-id"]', "-c", 'tui.status_line_provider="default"'] });
+    expect(await shown()).toBeNull();
+    proof.mockResolvedValue(attached);
+    writeFileSync(join(home, "config.toml"), `[tui]\nstatus_line = ["thread-id"]\n#${" ".repeat(256 * 1024)}`);
+    expect(await shown()).toBeNull();
+    writeFileSync(join(home, "config.toml"), '[tui]\nstatus_line = ["model"]');
     proof.mockResolvedValue(null);
     expect(await shown()).toBeNull();
     proof.mockResolvedValue(attached);

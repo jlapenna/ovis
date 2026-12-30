@@ -126,14 +126,14 @@ it("keeps the file's status line provider under a -c override of the items", () 
   for (const text of ["[tui", "#".repeat(256 * 1024 + 1)]) {
     writeFileSync(file, text);
     let trusted = false;
-    try { trusted = overridden(); } catch {}
+    try { trusted = overridden() === true; } catch {}
     expect(trusted, text.slice(0, 9)).toBe(false);
   }
   rmSync(file);
   expect(overridden()).toBe(true);
   mkdirSync(file);
   let trusted = false;
-  try { trusted = overridden(); } catch {}
+  try { trusted = overridden() === true; } catch {}
   expect(trusted, "a folder in its place").toBe(false);
 });
 
