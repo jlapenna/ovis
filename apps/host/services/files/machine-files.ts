@@ -148,6 +148,12 @@ async function run(hc: MachineHc, args: [op: "list" | "folder" | "stat" | "read"
   return { code: ran.code ?? null, values, rest: out.subarray(start), cut: ran.truncated };
 }
 
+/** What a refusal answers; any other error goes on. */
+function refused(error: unknown): Response {
+  if (error instanceof MachineFileRefusal || error instanceof PasteImageError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
+  throw error;
+}
+
 /** A path hc can pass to a program: none holds a NUL. */
 const passable = (path: string): boolean => !path.includes("\0");
 
@@ -186,8 +192,7 @@ export async function machineFolder(hc: MachineHc, path: string): Promise<{ path
     if (code !== 0 || values.length !== 1) throw refusal(502, "machine_refused", "that machine did not open the folder");
     return { path: values[0]!.toString("utf8") };
   } catch (error) {
-    if (error instanceof MachineFileRefusal) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
-    throw error;
+    return refused(error);
   }
 }
 
@@ -289,8 +294,7 @@ export async function handleMachineFileRequest(request: Request, url: URL, pathn
       return await pasteImage(request, hc);
     }
   } catch (error) {
-    if (error instanceof MachineFileRefusal || error instanceof PasteImageError) return jsonResponse({ error: { code: error.code, message: error.message } }, error.status);
-    throw error;
+    return refused(error);
   }
   return null;
 }
