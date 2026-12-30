@@ -2,7 +2,6 @@
 import { AppWindow, Globe, Hand, X } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import type { Pane } from "../../../../packages/wire/v1.ts";
-import { addressOf } from "../box/files.ts";
 import { BROWSER } from "../box/open.ts";
 import { named } from "../own-named.ts";
 import { framedSite, isLocalPage } from "../box/pages.ts";
@@ -48,7 +47,7 @@ export function Opened({ pc, pane, page: { url, at, driven, chrome, browser } }:
     {/* what it presses and types there is shown beside the pane, and not to who only watches; on a PC with an older Ovis by the earlier screens alone, which an app brings along. The line stays for whoever comes back while it does so */}
     {driven && !pc.watch && (shown || (beside && !SERVED)) ? <a {...use("chat_show_page")} className="mr-auto min-w-0 truncate py-1.5 text-accent touch:py-3" title={url} href={shown ? linkTo(pc, pane, BROWSER) : today(pc.address, driven, "chat")}>{shown ? t.showIt : more.showInOld}</a>
       // a site goes to the browser of this device, beside the pane where the PC lists it: what the agent has of it is in one of its own
-      : <a {...use("chat_show_page")} className="min-w-0 flex-1 truncate py-1.5 font-mono text-xs text-accent touch:py-3" title={url} onClick={driven ? undefined : pass} {...isFramed ? { href: linkTo(pc, pane, `web/${encodeURIComponent(url)}`) } : isLocalPage(url) ? { href: addressOf(pc, pane, url) } : { href: url, target: "_blank", rel: "noreferrer" }}>{url.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</a>}
+      : <a {...use("chat_show_page")} className="min-w-0 flex-1 truncate py-1.5 font-mono text-xs text-accent touch:py-3" title={url} onClick={driven ? undefined : pass} {...isFramed || isLocalPage(url) ? { href: linkTo(pc, pane, `web/${encodeURIComponent(url)}`) } : { href: url, target: "_blank", rel: "noreferrer" }}>{url.replace(/^https?:\/\//i, "").replace(/\/$/, "")}</a>}
     <button type="button" className="grid size-9 flex-none place-items-center rounded-md hover:bg-hover hover:text-text touch:size-11" aria-label={more.putAway} title={more.putAway} onClick={pass}><X size={14} /></button>
   </Line>;
 }

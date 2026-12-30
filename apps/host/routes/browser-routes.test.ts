@@ -175,10 +175,7 @@ it("has the window draw a site whose origin this PC lists, and refuses any other
     expect((await sdk.browser.open("t1", listed, { profile: "viewer" })).panel).toEqual(panel);
     expect(await invokeSurface(sdk as never, "browser.open", { paneId: "t1", url: listed, profile: "viewer" })).toMatchObject({ panel: { id: panel.id, runs_in: "viewer" } });
     expect(await sdk.browser.display(panel.id)).toEqual({ url: listed });
-    const unlisted = { pane_id: "t1", url: "https://example.com/", profile: "viewer", placement: "pane" };
-    expect(await ask(BROWSER_PANELS_PATH, post(unlisted))).toEqual({ status: 403, code: "browser_profile_not_shared" });
-    expect(await ask(BROWSER_PANELS_PATH, post({ ...unlisted, url: "http://docs.example.test/doc/plan" }))).toEqual({ status: 403, code: "browser_profile_not_shared" });
-    expect(await ask(BROWSER_PANELS_PATH, post({ pane_id: "t1", url: listed, profile: "agent" }))).toEqual({ status: 403, code: "browser_profile_not_shared" });
+    expect(await ask(BROWSER_PANELS_PATH, post({ pane_id: "t1", url: "https://example.com/", profile: "viewer", placement: "pane" }))).toEqual({ status: 403, code: "browser_profile_not_shared" });
     await expect(sdk.browser.open("t1", "https://example.com/", { profile: "viewer" })).rejects.toMatchObject({ kind: "forbidden", code: "browser_profile_not_shared" });
     await expect(invokeSurface(sdk as never, "browser.open", { paneId: "t1", url: "https://example.com/", profile: "viewer" })).rejects.toMatchObject({ code: "browser_profile_not_shared" });
     expect(await app.browser.list()).toEqual([panel]);

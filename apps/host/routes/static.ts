@@ -68,8 +68,16 @@ function browserRelays(): string {
 }
 
 const cspCache = new Map<string, string>();
-const warnedFrameAncestors = new Set<string>();
-const warnedFramedSites = new Set<string>();
+const warned = new Set<string>();
+
+/** Says once that a setting's invalid value is ignored, and what holds instead. */
+function warnIgnored(setting: string, value: string, instead: string): void {
+  const key = `${setting}=${value}`;
+  if (warned.has(key)) return;
+  if (warned.size >= 64) warned.clear();
+  warned.add(key);
+  console.warn(`Ignoring invalid ${setting}; ${instead}`);
+}
 
 /**
  * The origins `OVIS_FRAME_SITES` lists, as read now: the sites a window of this server frames itself, which the page
@@ -78,14 +86,9 @@ const warnedFramedSites = new Set<string>();
  */
 export function framedSites(): readonly string[] {
   const raw = process.env["OVIS_FRAME_SITES"] ?? "";
-  if (raw === "") return [];
-  const sites = parseFramedSites(raw);
-  if (sites.invalid && !warnedFramedSites.has(raw)) {
-    if (warnedFramedSites.size >= 64) warnedFramedSites.clear();
-    warnedFramedSites.add(raw);
-    console.warn("Ignoring invalid OVIS_FRAME_SITES; no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards, paths or IPv6 addresses.");
-  }
-  return sites.origins;
+  const { origins, invalid } = parseFramedSites(raw);
+  if (invalid) warnIgnored("OVIS_FRAME_SITES", raw, "no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards, paths or IPv6 addresses.");
+  return origins;
 }
 
 /** The policy for a request from `origin` (requestOrigin): its host's other ports may be framed, and the sites `OVIS_FRAME_SITES` lists. */
@@ -106,11 +109,7 @@ export function contentSecurityPolicy(origin?: string, options?: { allowFrameAnc
   }
   const frameable = host !== null && FRAMEABLE_HOST.test(host);
   const ancestors = rawAncestors === "" ? { origins: [], invalid: false } : parseFrameAncestors(rawAncestors);
-  if (ancestors.invalid && !warnedFrameAncestors.has(rawAncestors)) {
-    if (warnedFrameAncestors.size >= 64) warnedFrameAncestors.clear();
-    warnedFrameAncestors.add(rawAncestors);
-    console.warn("Ignoring invalid OVIS_FRAME_ANCESTORS; keeping frame-ancestors 'none'. Expected whitespace-separated https:// origins with no wildcards or paths.");
-  }
+  if (ancestors.invalid) warnIgnored("OVIS_FRAME_ANCESTORS", rawAncestors, "keeping frame-ancestors 'none'. Expected whitespace-separated https:// origins with no wildcards or paths.");
   const policy = CSP_DIRECTIVES.map((directive) => {
     if (directive === "frame-src 'self'") {
       const extras = [frameable ? `http://${host}:* https://${host}:*` : "", sites, account !== null ? "blob:" : ""].filter(Boolean);

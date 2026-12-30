@@ -9,7 +9,7 @@
  *   A site whose origin the PC lists (`OVIS_FRAME_SITES`, web-policy.ts `parseFramedSites`) is drawn as a localhost
  *   page is instead: the window frames it itself at its own address, in its own profile (`runs_in: viewer`), where
  *   its page policy frames that origin (a window of the PC's own server, apps/host/routes/static.ts). An agent may
- *   still drive it: the agent browser's frames take the frame's place meanwhile, in the agent's profile as ever.
+ *   still drive it: as a copy of its own in the agent browser, in the agent's profile as ever.
  *
  * What a panel is, stated on every record:
  * - `machine_id`: the PC the page is opened on. A localhost page is that PC's own; a site is opened on this PC alone.

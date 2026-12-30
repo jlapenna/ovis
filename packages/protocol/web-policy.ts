@@ -133,7 +133,6 @@ export interface TrustedOrigins {
   readonly origins: readonly string[];
   readonly invalid: boolean;
 }
-export type FrameAncestorsResult = TrustedOrigins;
 
 /**
  * A whitespace-separated list of exact origins of the schemes in `protocols`, each as the browser names it (lower
@@ -170,21 +169,18 @@ function parseOrigins(value: string | undefined, protocols: readonly string[]): 
 
 /**
  * Parses `OVIS_FRAME_ANCESTORS`, a whitespace-separated list of trusted `https://` origins allowed
- * to frame the app on a PC's own server. Unset or blank keeps the default `frame-ancestors 'none'`.
- * Any invalid entry (non-HTTPS, wildcard, path, query, fragment, credentials, bad host/port, or
- * more than 32 entries) rejects the whole value so the server fails closed to `'none'`.
+ * to frame the app on a PC's own server. Unset, blank or invalid (`parseOrigins`) keeps the default
+ * `frame-ancestors 'none'`.
  */
-export function parseFrameAncestors(value: string | undefined): FrameAncestorsResult {
+export function parseFrameAncestors(value: string | undefined): TrustedOrigins {
   return parseOrigins(value, ["https:"]);
 }
 
 /**
  * Parses `OVIS_FRAME_SITES`, a whitespace-separated list of trusted `https://` or `http://` origins whose pages a
  * window of this PC's own server frames itself, in that browser's own profile (packages/protocol/browser-panel.ts).
- * Unset or blank lists none: every site is then drawn by the agent's browser alone. Any invalid entry (another
- * scheme, wildcard, path, query, fragment, credentials, bad host/port, or more than 32 entries) rejects the whole
- * value, so the server fails closed to no site. So does an IPv6 address: a policy cannot name one, and the browser would
- * frame nothing for it.
+ * Unset, blank or invalid (`parseOrigins`) lists none: every site is then drawn by the agent's browser alone. An IPv6
+ * address is invalid here too: a policy cannot name one, and the browser would frame nothing for it.
  */
 export function parseFramedSites(value: string | undefined): TrustedOrigins {
   const sites = parseOrigins(value, ["https:", "http:"]);

@@ -112,8 +112,8 @@ const BY_AGENT_BROWSER: Drawn = { runs_in: "pc", profile: AGENT_PROFILE };
 /** A page as the file holds it: by the window for a localhost page, by the agent's browser for every site (FILE_VERSION). */
 const writtenAs = (url: string): Drawn => isLocalhostPage(url) ? BY_WINDOW : BY_AGENT_BROWSER;
 
-/** A panel as the file holds it, drawn as `drawnBy` says now, or null for a row that is no panel. */
-function keptPanel(value: unknown, drawnBy: (url: string) => Drawn): KeptPanel | null {
+/** A panel as the file holds it, or null for a row that is no panel. */
+function keptPanel(value: unknown): KeptPanel | null {
   if (!isJsonObject(value) || typeof value["id"] !== "string" || !BROWSER_PANEL_ID.test(value["id"]) || !text(value["machine_id"])) return null;
   if (typeof value["opened_at"] !== "number" || !Number.isFinite(value["opened_at"])) return null;
   const url = typeof value["url"] === "string" ? browserPanelUrl(value["url"]) : null;
@@ -122,7 +122,7 @@ function keptPanel(value: unknown, drawnBy: (url: string) => Drawn): KeptPanel |
   if (value["runs_in"] !== written.runs_in || value["profile"] !== written.profile) return null;
   const owners = Array.isArray(value["owners"]) ? value["owners"].map(ownerOf) : [];
   if (owners.length === 0 || owners.includes(null)) return null;
-  return { id: value["id"], machine_id: value["machine_id"], url, ...drawnBy(url), owners: owners as KeptOwner[], opened_at: value["opened_at"] };
+  return { id: value["id"], machine_id: value["machine_id"], url, ...written, owners: owners as KeptOwner[], opened_at: value["opened_at"] };
 }
 
 const shown = (panel: KeptPanel): BrowserPanel => ({ ...panel, owners: panel.owners.map(({ herdr_lifetime: _lifetime, ...owner }) => owner) });
@@ -185,9 +185,9 @@ export class BrowserPanels {
     const rows = (version === FILE_VERSION || version === PLAIN_VERSION) && Array.isArray(document?.["panels"]) ? document["panels"] as unknown[] : null;
     this.damaged = rows === null;
     for (const row of rows ?? []) {
-      const panel = keptPanel(row, (url) => this.drawnBy(url));
+      const panel = keptPanel(row);
       if (panel === null || this.panels.has(panel.id)) this.damaged = true;
-      else this.panels.set(panel.id, panel);
+      else this.panels.set(panel.id, { ...panel, ...this.drawnBy(panel.url) });
     }
     if (this.damaged) console.error(`${this.path} is not a list of browser panels; the next change keeps it as ${damagedCopy(this.path)}`);
   }
@@ -197,8 +197,7 @@ export class BrowserPanels {
    * origin this PC lists (`framedSites`); any other site by the agent's browser.
    */
   private drawnBy(url: string): Drawn {
-    if (isLocalhostPage(url)) return BY_WINDOW;
-    return this.options.framedSites?.().includes(new URL(url).origin) === true ? BY_WINDOW : BY_AGENT_BROWSER;
+    return this.options.framedSites?.().includes(new URL(url).origin) ? BY_WINDOW : writtenAs(url);
   }
 
   /** What is kept changed: whoever listens hears it, and the file is written. */
