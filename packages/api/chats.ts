@@ -139,13 +139,10 @@ export class Chats {
     const display = view && nameOf(view.record), looked = this.#views.get(pane);
     // for a moment without an ID the list keeps what it knows of the last one
     if (!beside && pid !== undefined && (looked?.order ?? 0) < order) this.#views.set(pane, { conversation: view === undefined || isNew ? "" : display ?? looked?.conversation ?? "", now: display, order });
-    /** A later look saw another one while this read the records. That one may have let go of what is known, and its order with it. */
-    const isOvertaken = (): boolean => {
-      const later = this.#views.get(pane);
-      return !beside && later !== undefined && later.order > order && later.now !== display && !(later.now === null && said && named);
-    };
-    if (view === null ? !(fresh && said && named) : view !== undefined && !fresh) {
-      if (last && newest() && (!same || !view || view.record !== known)) {
+    // our own draft may hide the ID from such an action, see above
+    const isHidden = said !== "" && named;
+    if (view === null ? !isHidden : view !== undefined && !fresh) {
+      if (last && newest() && (!view || view.record !== known)) {
         this.#known.delete(pane);
         this.#still.delete(pane);
         this.#pages.delete(pane);
@@ -189,7 +186,9 @@ export class Chats {
     // A pane whose agent has ended holds nothing any more, though nobody has looked at it since. One that cannot be seen may.
     const holders = shown && !among && shown !== known ? [...this.#known].filter(([other, one]) => other !== pane && one.record === shown && one.agent === agent.id) : [];
     const elsewhere = (await Promise.all(holders.map(([other, one]) => this.runtime.state(other).then((state) => state?.agent === one.agent, () => true)))).includes(true);
-    if (isOvertaken()) return { ...here, disputed: true, chat: null };
+    // A later look saw another one while this read the records. That one may have let go of what is known, and its order with it.
+    const later = this.#views.get(pane);
+    if (!beside && later && later.order > order && later.now !== display && !(later.now === null && isHidden)) return { ...here, disputed: true, chat: null };
     if ((found.conflict && !(among && found.lowest)) || elsewhere) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
     const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
     const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined);
@@ -224,10 +223,9 @@ export class Chats {
     };
     const beside = { ...chat && await this.#queueOf(pane, end, agent, found.processes, chat), ...waits && { later: later.at }, ...shown };
     if (unsaid) return { from: "record", conversation: begun ?? null, fresh: true, entries: [], before: null, after: null, ...ran(agent, terminal), ...beside };
-    const pending = chat && page(chat.records, chat.record, chat.conversation, { conversation, before, after });
-    const saved = await (chat?.check ? pending?.catch(() => null) : pending);
+    const saved = chat && await page(chat.records, chat.record, chat.conversation, { conversation, before, after }).catch((error) => { if (chat.check) return null; throw error; });
     // what its record says of a queue or a limit goes with the page
-    if (!saved || !chat || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...shown };
+    if (!chat || !saved || !await current(chat)) return { from: "screen", conversation: begun ?? null, fresh: true, entries: [{ type: "text", id: "terminal", at: null, text: words(terminal) }], before: null, after: null, ...ran(agent, terminal), ...shown };
     const { runs, ...told } = saved;
     const result: Chat = { ...told, ...before === undefined || told.fresh ? ran(agent, terminal, runs, told.fresh) : {}, ...beside };
     if (!chat.check && told.fresh && this.#known.get(pane)?.proven !== undefined && this.#selected(pane) === told.conversation) {

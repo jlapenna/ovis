@@ -151,8 +151,8 @@ export async function codexDisplayedThread(paneId: string, pid: number) {
     if (terminal.includes("/") || current.terminal_id !== terminal || current.agent_session?.source === OVIS_CODEX_SOURCE || !guard.live()) return null;
     const match = await codexThreadView(current, guard.hint);
     if (!guard.accepts(pid) || !guard.live()) return null;
-    if (match === undefined) return undefined;
-    if (!match?.view || match.view.parent || match.pid !== pid) return null;
+    if (!match) return match;
+    if (!match.view || match.view.parent || match.pid !== pid) return null;
     return { ...match, ...match.view, terminal };
   };
   const first = await inspect(pane);

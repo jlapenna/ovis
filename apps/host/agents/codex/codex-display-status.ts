@@ -139,8 +139,7 @@ export function statusConfigured(home: string, args: readonly string[], status?:
   // Codex merges its overrides key by key: the file's provider still writes the line
   const tui = override === undefined ? file : { ...file, status_line: override };
   const marker = record(tui.status_line_provider).tool === "ovis_statusline";
-  if (!status && marker) return true;
-  if (status && TOKEN.test(status.main === null ? status.side : status.main)) return marker;
+  if (status ? TOKEN.test(status.main === null ? status.side : status.main) : marker) return marker;
   // Codex 0.171 added the setting; /statusline saves its own line as "default" and an MCP server's as a table.
   const builtin = tui.status_line_provider === undefined || tui.status_line_provider === "default";
   return builtin && Array.isArray(tui.status_line) && tui.status_line.includes("thread-id");

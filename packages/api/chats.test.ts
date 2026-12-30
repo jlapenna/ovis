@@ -106,6 +106,16 @@ it("lets go of the conversation before as soon as the screen says that a new one
   }
 });
 
+/** Codex at rest on a server that other panes share, where the display names the record that `selected` gives. */
+const sharing = (terminal: string, selected: () => string | null | undefined): Chats => new Chats({
+  kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => terminal,
+  running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+  displayed: async (_pane: string, _agent: string, pid: number) => {
+    const record = selected();
+    return pid !== 42 ? null : record == null ? record : { record, check: async () => selected() === record };
+  },
+} as unknown as Runtime);
+
 it("follows the live thread across identical screens without scanning or authorizing a send", async () => {
   const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl";
   const notice = "You received this notice because you subscribed to build results.";
@@ -121,15 +131,7 @@ it("follows the live thread across identical screens without scanning or authori
     detail: async (path: string) => ({ given: {}, answer: path }),
   } });
   try {
-    const chats = new Chats({
-      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
-      history: async () => notice + "\n› Ask Codex to do anything",
-      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async (_pane: string, _agent: string, pid: number) => {
-        const record = selected;
-        return pid !== 42 ? null : record == null ? record : { record, check: async () => selected === record };
-      },
-    } as unknown as Runtime);
+    const chats = sharing(notice + "\n› Ask Codex to do anything", () => selected);
     const first = await chats.read("p"), marks = await chats.marks(["p"]);
     expect(first).toMatchObject({ from: "record", entries: [{ text: a }] });
     expect(await chats.detail("p", first.conversation!, "1")).toEqual({ given: {}, answer: a });
@@ -170,12 +172,7 @@ it("sends only where Chat shows it while the live thread cannot be told", async 
   let selected: string | null = a;
   Object.assign(agent, { records: { of: async () => [a], mark: async () => "1", read: async () => ({ entries: [{ type: "text", id: "1", at: null, text: words }], shown: [words], before: null, after: "2" }) } });
   try {
-    const chats = new Chats({
-      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }),
-      history: async () => words + "\n› Ask Codex to do anything",
-      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async () => selected === null ? null : { record: selected, check: async () => true },
-    } as unknown as Runtime), { conversation } = await chats.read("p"), { program } = await chats.find("p");
+    const chats = sharing(words + "\n› Ask Codex to do anything", () => selected), { conversation } = await chats.read("p"), { program } = await chats.find("p");
     expect(await chats.hasLeft("p", conversation)).toBe(false);
     selected = null;
     // the draft that was just typed hides the ID: the check before it had seen it
@@ -198,11 +195,7 @@ it("drops what a record says of its work, end and title when the live thread swi
     work: async () => then({ calls: new Map([["1", "Bash"]]), queue: () => [], tasks: () => [], plan: [{ text: "Fix it", state: "runs" }], worked: 0, whole: true, goesOn: () => ({ background: false }) }),
   } });
   try {
-    const chats = new Chats({
-      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => "Done",
-      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async () => { const record = selected; return { record, check: async () => selected === record }; },
-    } as unknown as Runtime);
+    const chats = sharing("Done", () => selected);
     const asks = [() => chats.work("p"), () => chats.calls("p"), () => chats.called("p"), () => chats.last("p", true)];
     const told: unknown[] = [];
     for (switches of [false, true]) for (const ask of asks) { selected = a; told.push(await ask()); }
@@ -221,11 +214,7 @@ it("does not bring back the conversation before when a slow look ends after a la
     read: async (path: string) => ({ entries: [{ type: "text", id: "1", at: null, text: path }], shown: [words], before: null, after: "2" }),
   } });
   try {
-    const chats = new Chats({
-      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => words + "\n› Ask Codex to do anything",
-      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async () => { const record = selected; return record === null ? null : { record, check: async () => selected === record }; },
-    } as unknown as Runtime), { conversation } = await chats.read("p");
+    const chats = sharing(words + "\n› Ask Codex to do anything", () => selected), { conversation } = await chats.read("p");
     for (const later of [b, null]) {
       selected = a;
       waits = null;
@@ -250,11 +239,7 @@ it("shows neither the queue nor the limit of a conversation that the pane left d
     read: async (_: string, from?: object) => { if (from && switches) selected = b; return { entries: [{ type: "note", id: "1", at: null, text: "Limit", limit: { opens: at - 1_000 } }], shown: ["Limit"], before: null, after: "2" }; },
   } });
   try {
-    const chats = new Chats({
-      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => "Limit",
-      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
-      displayed: async () => { const record = selected; return { record, check: async () => selected === record }; },
-    } as unknown as Runtime), { conversation } = await chats.read("p");
+    const chats = sharing("Limit", () => selected), { conversation } = await chats.read("p");
     chats.later = new Map([["p", { conversation: conversation!, entry: "1", at }]]);
     expect(await chats.read("p")).toMatchObject({ from: "record", later: at, queue: ["Go on"] });
     switches = true;

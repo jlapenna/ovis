@@ -146,7 +146,7 @@ export async function heldBy(agent: string, pane: string, running: Running, kind
 export const proving = (own: Runtime): Runtime => ({
   ...own,
   async displayed(pane, agent, pid) {
-    return agent === "codex" && !own.elsewhere ? codexDisplayedThread(own.own?.(pane) ?? pane, pid) : undefined;
+    return agent === "codex" ? codexDisplayedThread(own.own?.(pane) ?? pane, pid) : undefined;
   },
   async running(pane) {
     const running = await own.running(pane);
