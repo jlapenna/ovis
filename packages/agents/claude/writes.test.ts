@@ -55,3 +55,21 @@ it("takes a mark for the agent's only by its colour", () => {
   expect(grey).not.toBe(look);
   expect(writes()(grey)).toBeNull();
 });
+
+it("takes no tool's line for more of the answer while its dot blinks and its margin has no colour", () => {
+  const [before, on, off] = recorded("tools") as [string, string, string], plain = off.replace("\x1b[0m\x1b[38;2;168;168;168m  \x1b[0mRunning the tests", "  Running the tests");
+  expect(plain).not.toBe(off);
+  const read = writes();
+  read(before);
+  const first = read(on);
+  expect(first?.text).toBe("먼저 테스트를 돌려 보겠습니다.");
+  for (const look of [plain, on, plain]) expect(read(look)).toEqual(first);
+});
+
+it("tells nothing of an earlier answer that is made shorter", () => {
+  const [before, look] = recorded("tools") as [string, string], short = look.replace("돌려 보겠습니다.", "돌려 보겠습니다. \x1b[0m\x1b[38;2;168;168;168m·\u00a0summary\x1b[0m");
+  const read = writes();
+  read(before);
+  expect(read(short)).toBeNull();
+  expect(read(look)).not.toBeNull();
+});
