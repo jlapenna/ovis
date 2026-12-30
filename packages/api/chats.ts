@@ -10,7 +10,7 @@ import type { GoesOn } from "../agents/work.ts";
 import { type Chat, type Detail, type Entry, type Finds, isWord, limitIn, type Runs, type Task, type Work } from "../wire/v1.ts";
 import { belongs, standsIn, without } from "./belongs.ts";
 import { besideFiles } from "./names.ts";
-import { ChatsThere, NONE_MS } from "./chats-there.ts";
+import { ChatsThere } from "./chats-there.ts";
 import type { AgyDisplay, Running, Runtime } from "./runtime.ts";
 import { search } from "./search.ts";
 import { type Shows, type Whole, wholeIn, wordingIn } from "./whole.ts";
@@ -28,8 +28,6 @@ export interface From { conversation?: string | undefined; before?: string | und
 
 /** So many lines of a terminal a record is looked for in, and are the chat where there is none. */
 const LINES = 300;
-/** Once a terminal stands still for so long, all that it showed is in the record. */
-const REST_MS = 2_500;
 /** So many of them surely hold the line for messages, and what waits over it. */
 const END = 40;
 /** For so many panes, those whose chat was read last, the list tells when it has something new. */
@@ -81,14 +79,6 @@ export class Chats {
 
   /** By pane, what was sent from here last. It is on the screen before it is in the record. */
   readonly sent = new Map<string, { text: string; at: number }>();
-
-  /** By pane of another machine, the conversation that its Ovis read last, and since when its terminal shows the same. `still`: that chat without its entries, for while nothing answers. */
-  readonly #read = new Map<string, { conversation: string; still: Chat; shows: string; since: number }>();
-  /** Counts what was asked of the other machine, and by pane the last of it that was answered. */
-  #asked = 0;
-  readonly #came = new Map<string, number>();
-  /** By pane of another machine that could not be read, when it is worth another try, and how often that time came: its terminal may show nothing new by then. */
-  readonly #again = new Map<string, { at: number | null; times: number }>();
 
   /** `there`: the chats of the other machine that the runtime is of, by the Ovis that runs there. */
   constructor(private readonly runtime: Runtime, private readonly there = runtime.elsewhere && runtime.exec ? new ChatsThere(runtime.exec) : undefined) {}
@@ -293,40 +283,9 @@ export class Chats {
     return { terminal, folder: running.folder, processes: running.processes, agent, program, ...!record && unsaid !== null && { unsaid: true as const }, chat: chat && { ...chat, ...checked } };
   }
 
-  /** null where the runtime is of this PC, or nobody there knows more than the terminal shows. */
-  async #readThere(pane: string, from: Omit<From, "once">): Promise<Chat | null> {
-    if (!this.there) return null;
-    const order = ++this.#asked;
-    let chat: Chat | null;
-    try { chat = await this.there.read(pane, { ...from }); } catch (error) {
-      this.#tryAgain(pane, Date.now() + NONE_MS);
-      const known = this.#read.get(pane);
-      // a line that fails for a moment changes nothing of what somebody has there, nor of what waits beside it
-      if (known && known.conversation === from.conversation && from.after !== undefined) return { ...known.still, after: from.after };
-      // the terminal is no page before another one: it would take the place of the whole chat
-      if (from.before !== undefined) throw error;
-      return null;
-    }
-    this.#tryAgain(pane, this.there.again);
-    // one that was asked for later may have come first, and knows more
-    const newest = order > (this.#came.get(pane) ?? 0);
-    if (newest) this.#came.set(pane, order);
-    if (chat?.from !== "record") { if (newest) this.#read.delete(pane); return null; }
-    // what its program can be asked is asked there alone, and what "Send now" goes by is read there alone
-    const { program: _program, now: _now, ...told } = chat;
-    if (newest && chat.conversation !== null) this.#read.set(pane, { shows: "", since: Date.now(), ...this.#read.get(pane), conversation: chat.conversation, still: { ...told, entries: [], before: null, fresh: false } });
-    return told;
-  }
-
-  /** `at`: null where it was read. How often it was tried stays, as a mark that went back would be news too. */
-  #tryAgain(pane: string, at: number | null): void {
-    const again = this.#again.get(pane);
-    if (again || at !== null) this.#again.set(pane, { at, times: again?.times ?? 0 });
-  }
-
   async read(pane: string, { conversation, before, after, once }: From = {}): Promise<Chat> {
     if (!once) this.#watch(pane);
-    const read = await this.#readThere(pane, { conversation, before, after });
+    const read = await this.there?.chat(pane, { conversation, before, after });
     if (read) return read;
     const { terminal, agent, unsaid, begun, held, chat: selected, ...found } = await this.find(pane), chat = found.disputed ? null : selected, end = endOf(terminal), later = this.later.get(pane);
     if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
@@ -684,21 +643,15 @@ export class Chats {
 
   /** By pane, what changes with its chat, for those of `panes` whose chat was read last; what is known of others is dropped. */
   async marks(panes: readonly string[]): Promise<Map<string, string>> {
-    for (const known of [this.#known, this.#borne, this.#read, this.#came, this.#again, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    for (const known of [this.#known, this.#borne, this.#still, this.#ends, this.#starts, this.#pages, this.#agyPages]) for (const pane of known.keys()) if (!panes.includes(pane)) known.delete(pane);
+    this.there?.keep(panes);
     const marks = await Promise.all(this.#watched.filter((pane) => panes.includes(pane)).map(async (pane) => {
       // a pane that ends just now has none
       const mark = await this.find(pane).then(async ({ terminal, agent, program, begun, unsaid, chat, disputed, held }) => {
         // Even a motionless terminal needs an update when the grace period ends.
         if (held && this.#pages.get(pane)?.conversation === held) return `held.${held}`;
-        const read = this.#read.get(pane), again = this.#again.get(pane);
-        if (again && again.at !== null && Date.now() >= again.at) Object.assign(again, { at: null, times: again.times + 1 });
-        const tries = again?.times ? `.again${again.times}` : "";
-        if (read) {
-          // its record is there: what the terminal shows, and once more when that has come to rest, as the last words are written down after it
-          const shows = Bun.hash(agent?.steady?.(terminal) ?? terminal).toString(36), since = shows === read.shows ? read.since : Date.now();
-          Object.assign(read, { shows, since });
-          return `${read.conversation}.${shows}${Date.now() - since > REST_MS ? ".rest" : ""}${tries}`;
-        }
+        const read = this.there?.mark(pane, agent?.steady?.(terminal) ?? terminal);
+        if (read) return read;
         if (!chat?.sure && !unsaid && agent === agy && !agent.isBeside?.(terminal)) {
           const evidence = await this.#agyEvidence(pane), prior = this.#agyPages.get(pane);
           if (prior && !sameAgyDisplay(prior.evidence, evidence)) this.#agyPages.delete(pane);
@@ -706,7 +659,7 @@ export class Chats {
           const display = evidence && await this.#agyDisplay(pane, async (records, record, name) => `${name}.${await records.mark(record)}`, evidence);
           if (display) return display;
         } else this.#agyPages.delete(pane);
-        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), clearing(agent, endOf(terminal)), ...agent?.models ? [program] : [], JSON.stringify(ran(agent, terminal))].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".") + tries;
+        return chat && !disputed ? [chat.conversation, await chat.records.mark(chat.record), this.later.get(pane)?.at, agent?.staysPut?.(endOf(terminal)), agent?.readsNow?.(endOf(terminal), ["Bash"]), clearing(agent, endOf(terminal)), ...agent?.models ? [program] : [], JSON.stringify(ran(agent, terminal))].join(".") : [Bun.hash(terminal).toString(36), ...begun === undefined ? [] : [begun], ...agent?.models ? [program] : []].join(".") + (this.there?.tries(pane) ?? "");
       }).catch(() => null);
       return mark === null ? [] : [[pane, mark] as const];
     }));

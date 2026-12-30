@@ -162,7 +162,7 @@ it("tells of something new when the terminal shows it, and once more when that r
   const first = await mark();
   shows = "two";
   const second = await mark();
-  await Bun.sleep(2_600);
+  setSystemTime(Date.now() + 2_600);
   const rest = await mark();
   expect([new Set([first, second, rest]).size, await mark()]).toEqual([3, rest]);
 });
