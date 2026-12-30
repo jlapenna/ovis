@@ -231,7 +231,11 @@ it("shows neither the queue nor the limit of a conversation that the pane left d
     switches = true;
     const left = await chats.read("p");
     expect([left.from, left.later, left.queue]).toEqual(["screen", undefined, undefined]);
-  } finally { Object.assign(agent, original); }
+  } finally {
+    // Codex has none of its own, and the agent is shared with the tests after this one
+    delete (agent as { readsNow?: unknown }).readsNow;
+    Object.assign(agent, original);
+  }
 });
 
 it("uses the lowest interactive Codex rollout when an older one remains open", async () => {
