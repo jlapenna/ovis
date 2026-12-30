@@ -46,7 +46,7 @@ export class Chats {
    * someone else may now be writing, or let it confirm an outgoing message. */
   #pages = new Map<string, Chat>();
   /** By pane, the conversation that its display named last. It tells the list apart from the one before, and never authorizes anything. */
-  #views = new Map<string, { conversation: string; order: number }>();
+  #views = new Map<string, { conversation: string; /** What the newest look at it told: null where that was not certain, undefined where nothing displays one. */ now: string | null | undefined; order: number }>();
   /** What agreed with a pane's terminal last and the runtime's mark at that time, and how the pane was at the last look. */
   #known = new Map<string, { record: string | undefined; sure: boolean; begun?: string; as?: string; order: number; agent: string; pid: number | undefined; mark: string; busy: boolean; at: number; /** When its program itself proved it last. */ proven?: number }>();
   /** By pane, how all that tells its record stood at the last look, since when, and what was found: only where that was certain. `shows`: what may change within a turn. */
@@ -136,11 +136,14 @@ export class Chats {
     // A display identity names the file directly. Never seed the send or
     // ownership caches from it, even when a single text candidate would fit.
     const view = !beside && pid !== undefined ? await this.runtime.displayed?.(pane, agent.id, pid).catch(() => null) : undefined;
-    if (!beside && pid !== undefined && (this.#views.get(pane)?.order ?? 0) < order) {
-      if (view === undefined || isNew) this.#views.delete(pane);
-      // for a moment without an ID the list keeps what it knows of the last one
-      else if (view) this.#views.set(pane, { conversation: nameOf(view.record), order });
-    }
+    const display = view && nameOf(view.record), looked = this.#views.get(pane);
+    // for a moment without an ID the list keeps what it knows of the last one
+    if (!beside && pid !== undefined && (looked?.order ?? 0) < order) this.#views.set(pane, { conversation: view === undefined || isNew ? "" : display ?? looked?.conversation ?? "", now: display, order });
+    /** A later look saw another one while this read the records. That one may have let go of what is known, and its order with it. */
+    const isOvertaken = (): boolean => {
+      const later = this.#views.get(pane);
+      return !beside && later !== undefined && later.order > order && later.now !== display && !(later.now === null && said && named);
+    };
     if (view === null ? !(fresh && said && named) : view !== undefined && !fresh) {
       if (last && newest() && (!same || !view || view.record !== known)) {
         this.#known.delete(pane);
@@ -186,6 +189,7 @@ export class Chats {
     // A pane whose agent has ended holds nothing any more, though nobody has looked at it since. One that cannot be seen may.
     const holders = shown && !among && shown !== known ? [...this.#known].filter(([other, one]) => other !== pane && one.record === shown && one.agent === agent.id) : [];
     const elsewhere = (await Promise.all(holders.map(([other, one]) => this.runtime.state(other).then((state) => state?.agent === one.agent, () => true)))).includes(true);
+    if (isOvertaken()) return { ...here, disputed: true, chat: null };
     if ((found.conflict && !(among && found.lowest)) || elsewhere) return disputed(shown && found.whole && !elsewhere && !awaits && !found.ahead ? nameOf(shown) : undefined);
     const sameTurn = inTurn && !awaits && status !== "unknown" && last?.mark === mark;
     const record = shown ?? (sameTurn || (inTurn && last?.busy && just) ? known : undefined);

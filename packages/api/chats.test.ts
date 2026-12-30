@@ -213,6 +213,35 @@ it("drops what a record says of its work, end and title when the live thread swi
   } finally { Object.assign(agent, { records: original }); }
 });
 
+it("does not bring back the conversation before when a slow look ends after a later one saw another", async () => {
+  const agent = agentOf("codex")!, original = agent.records!, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl", words = "Look at the login page";
+  let selected: string | null = a, scan = Promise.withResolvers<void>(), waits: ReturnType<typeof Promise.withResolvers<void>> | null = null;
+  Object.assign(agent, { records: {
+    of: async () => { scan.resolve(); await waits?.promise; return [a]; }, mark: async () => "1",
+    read: async (path: string) => ({ entries: [{ type: "text", id: "1", at: null, text: path }], shown: [words], before: null, after: "2" }),
+  } });
+  try {
+    const chats = new Chats({
+      kind: "herdr-core", state: async () => ({ agent: "codex", status: "idle", mark: "1", since: 1 }), history: async () => words + "\n› Ask Codex to do anything",
+      running: async () => ({ folder: "/shop", processes: [{ pid: 42, argv: ["codex"] }], session: null }),
+      displayed: async () => { const record = selected; return record === null ? null : { record, check: async () => selected === record }; },
+    } as unknown as Runtime), { conversation } = await chats.read("p");
+    for (const later of [b, null]) {
+      selected = a;
+      waits = null;
+      expect(await chats.hasLeft("p", conversation)).toBe(false);
+      [scan, waits] = [Promise.withResolvers<void>(), Promise.withResolvers<void>()];
+      const slow = chats.hasLeft("p", conversation);
+      await scan.promise;
+      selected = later;
+      const { conversation: now } = await chats.read("p"), listed = chats.selection("p");
+      waits.resolve();
+      expect([later, await slow, chats.selection("p")]).toEqual([later, true, listed]);
+      expect(now).not.toBe(conversation);
+    }
+  } finally { Object.assign(agent, { records: original }); }
+});
+
 it("shows neither the queue nor the limit of a conversation that the pane left during the read", async () => {
   const agent = agentOf("codex")!, original = { ...agent }, a = "/tmp/one.jsonl", b = "/tmp/two.jsonl", at = Date.now() + 60_000;
   let selected = a, switches = false;
