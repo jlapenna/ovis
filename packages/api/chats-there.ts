@@ -20,6 +20,8 @@ const unread = (): Error => new Error("The Ovis on that machine did not read it"
 interface Known {
   /** Which of all that was asked was answered last. */
   answered: number;
+  /** And which of it failed last. */
+  failed: number;
   /** The conversation that was read last, and since when the terminal shows the same. `still`: that chat without its entries, for while nothing answers. */
   read?: { conversation: string; still: Chat; shows: string; since: number } | undefined;
   /** After it could not be read, when it is worth another try, and how often that time came: the terminal may show nothing new by then. */
@@ -46,6 +48,7 @@ export class ChatsThere {
       if (from.before !== undefined && chat?.from !== "record") throw unread();
     } catch (error) {
       const known = this.#of(pane);
+      known.failed = Math.max(known.failed, order);
       this.#tryAgain(known, Date.now() + NONE_MS);
       // a line that fails for a moment changes nothing of what somebody has there, nor of what waits beside it
       if (known.read && known.read.conversation === from.conversation && from.after !== undefined) return { ...known.read.still, after: from.after };
@@ -54,7 +57,8 @@ export class ChatsThere {
       return null;
     }
     const known = this.#of(pane);
-    this.#tryAgain(known, Date.now() - this.#none < NONE_MS ? this.#none + NONE_MS : null);
+    // what was asked for before one that failed does not say that it can be read again
+    if (order > known.failed) this.#tryAgain(known, Date.now() - this.#none < NONE_MS ? this.#none + NONE_MS : null);
     // one that was asked for later may have come first, and knows more
     const newest = order > known.answered;
     if (newest) known.answered = order;
@@ -86,7 +90,7 @@ export class ChatsThere {
   keep(panes: readonly string[]): void { for (const pane of this.#known.keys()) if (!panes.includes(pane)) this.#known.delete(pane); }
 
   #of(pane: string): Known {
-    const known = this.#known.get(pane) ?? { answered: 0 };
+    const known = this.#known.get(pane) ?? { answered: 0, failed: 0 };
     this.#known.set(pane, known);
     return known;
   }

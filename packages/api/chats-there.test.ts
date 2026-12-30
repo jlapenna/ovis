@@ -83,6 +83,26 @@ it("goes by what was asked last, though an earlier answer comes after it", async
   }
 });
 
+it("tries again after a read that failed, though one that was asked for before it comes through later", async () => {
+  const start = Date.now(), late = Promise.withResolvers<Ran>();
+  setSystemTime(start);
+  let answer: () => Ran | Promise<Ran> = () => told(JSON.stringify(page("c1")));
+  const { chats } = lab(() => answer()), mark = async (): Promise<string | undefined> => (await chats.marks(["t1"])).get("t1");
+  await chats.read("t1");
+  answer = () => late.promise;
+  const older = chats.read("t1", { conversation: "c1", after: "1" });
+  await Bun.sleep(1);
+  answer = () => told("{}", { status: 404 });
+  await chats.read("t1", { conversation: "c1", after: "9" });
+  late.resolve(told(JSON.stringify(page("c1"))));
+  await older;
+  await mark();
+  setSystemTime(start + 3_000);
+  const rest = await mark();
+  setSystemTime(start + 31_000);
+  expect(await mark()).not.toBe(rest);
+});
+
 it("takes no answer that is too much, also where its last part makes it so", async () => {
   const part = Buffer.alloc(8_000_000, 32), { chats, asked } = lab(({ skip }) => told(part, { more: skip < 56_000_000 + part.length, tag: "a" }));
   expect((await chats.read("t1")).from).toBe("screen");
