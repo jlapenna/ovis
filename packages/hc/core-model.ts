@@ -9,14 +9,15 @@ import type { CoreStatusTime } from "../protocol/protocol.ts";
 import { titleStatus } from "./agent-identity.ts";
 import { OVIS_LAYOUT_DOC } from "./layout-doc.ts";
 import { isRecord } from "./record.ts";
-import { agentOf, agentOfStatus, agentStatusOf, type CoreHost, coreStatusTime, effectiveStatus, type FirstTurn, foregroundOf, type HcForeground, type HcStatus, LAYOUT_DOC, onOtherMachine, reportedFacts, shownStatusOf } from "./snapshot.ts";
+import { agentOf, agentStatusOf, type CoreHost, coreStatusTime, effectiveStatus, type FirstTurn, foregroundOf, type HcForeground, type HcStatus, LAYOUT_DOC, onOtherMachine, reportedFacts, shownStatusOf } from "./snapshot.ts";
 
 /**
  * What of a status the rows draw beyond its state, as `coreModel` compares reports: the kind and
  * message of a blocked agent, and its progress, which the rows print as its exact percent. Read with
  * its app, as the snapshot reads them: agy's plan review draws none (snapshot.ts `agyPlanReview`).
+ * `agent`: the one its terminal runs, which a report without an app does not say.
  */
-function shownFacts(report: unknown): string {
+function shownFacts(report: unknown, agent: string | null): string {
   if (!isRecord(report) || typeof report["state"] !== "string") return NO_FACTS;
   const status = {
     state: report["state"],
@@ -27,7 +28,7 @@ function shownFacts(report: unknown): string {
   };
   const facts = reportedFacts(status);
   // the title that a pane has from the report (snapshot.ts `paneOf`)
-  const title = agentOfStatus(status) === "agy" && typeof report["title"] === "string" && report["title"].trim();
+  const title = agent === "agy" && typeof report["title"] === "string" && report["title"].trim();
   return JSON.stringify([facts.agent_kind ?? null, facts.agent_message ?? null, facts.agent_progress ?? null, title || null]);
 }
 const NO_FACTS = JSON.stringify([null, null, null, null]);
@@ -125,12 +126,12 @@ export function coreModel({ firstTurn, host, observeSeen, noteSession }: CoreMod
   const remember = (record: unknown) => {
     if (!isRecord(record) || typeof record["address"] !== "string") return;
     const { raw, status, time } = shownReport(record["status"], record["records"], record["status_ms"]);
-    reported.set(record["address"], shownFacts(raw));
     const turn = typeof record["turn"] === "number" ? record["turn"] : 0;
     const labels = labelsOf(record["labels"]);
     const first = firstTurn({ address: record["address"], turn });
     noteSession?.(record["address"], status, record["records"], labels);
     known.set(record["address"], { status, time, front: foregroundOf(record["foreground"]), cwd: typeof record["cwd"] === "string" ? record["cwd"] : undefined, argv: Array.isArray(record["argv"]) && record["argv"].every((word) => typeof word === "string") ? record["argv"] : undefined, pid: typeof record["pid"] === "number" ? record["pid"] : null, title: typeof record["title"] === "string" ? record["title"] : null, turn, first, labels, shown: shownStatusOf(status, turn, labels, first) });
+    reported.set(record["address"], shownFacts(raw, agentNow(status, known.get(record["address"]))));
     observeSeen?.(record["address"], turn, labels);
   };
   const told = (paneId: string, status: HcStatus | null, shown: AgentStatus, time = known.get(paneId)?.time): CoreChange => ({ type: "status", terminal: paneId, status, shown, agent: agentNow(status, known.get(paneId)), ...(time ? { core_status_time: time } : {}) });
@@ -154,7 +155,7 @@ export function coreModel({ firstTurn, host, observeSeen, noteSession }: CoreMod
         if (!paneId) return [];
         const { raw, status, time } = shownReport(event.data?.["status"], event.data?.["records"], event.data?.["status_ms"]);
         // a new kind, message or progress step (or one gone) reaches the rows through a fresh snapshot
-        const facts = shownFacts(raw);
+        const facts = shownFacts(raw, agentNow(status, known.get(paneId)));
         const before = reported.get(paneId) ?? NO_FACTS;
         reported.set(paneId, facts);
         const changes = facts !== before ? [changed("updated", paneId)] : [];

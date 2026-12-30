@@ -118,3 +118,11 @@ it("requests a refresh when Antigravity gives its conversation another name, and
   says("claude-code", "working", "One", 400);
   expect(says("claude-code", "working", "Two", 500)).toEqual(["status"]);
 });
+
+it("requests a refresh for the conversation's name where only the process in front says that it is Antigravity", () => {
+  const says = (title: string, at: number): string[] => model.event({ type: "status", terminal: address, data: { status: { state: "working", title }, status_ms: at } }).map((change) => change.type);
+  const model = start();
+  model.seed([{ address, turn: 0, status: { state: "working", title: "Fix the login" }, foreground: { name: "agy", pid: 27, argv: ["agy"] } }]);
+  expect(says("Fix the login", 100)).toEqual(["status"]);
+  expect(says("Fix the payment", 200)).toEqual(["updated", "status"]);
+});
