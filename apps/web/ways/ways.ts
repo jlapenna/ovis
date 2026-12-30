@@ -13077,6 +13077,7 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(line);
     await site.click();
     await see(page.frameLocator("iframe").getByRole("heading", { name: "Docs" }));
+    equal(await page.locator("iframe").getAttribute("src"), "https://example.com/docs");
     await until(async () => await line.count() === 0);
     pc.change("export", { page: undefined });
   } },
