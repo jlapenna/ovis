@@ -242,12 +242,14 @@ export class List {
   async #ask(panes: readonly Pane[], marks: ReadonlyMap<string, string>): Promise<Pane[]> {
     const resting = new Map(panes.flatMap(({ id, agent, status }) => agent && (status === "idle" || status === "done") ? [[id, agent.id] as const] : [])), were = this.#resting;
     for (const { id, status } of panes) if ((status === "working" && this.#expected.has(id)) || (were && resting.has(id) && were.get(id) !== resting.get(id))) this.expect(id);
-    const failed = new Set<string>(), instead = new Map<string, Status>(), key = (id: string): string => `${id} ${marks.get(id)}`;
+    const failed = new Set<string>(), instead = new Map<string, Status>(), alongside = new Map<string, number>(), key = (id: string): string => `${id} ${marks.get(id)}`;
     // one that was stopped while it asked may go on at any moment, and the runtime says nothing of that where it called it at rest
-    const { stopped } = this.questions, looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || this.#asking.has(id) || this.#expected.has(id) || stopped.has(id))).map(async ({ id, status }) => {
+    const { stopped } = this.questions, looks = panes.filter(({ id, agent, status }) => agent && (status === "blocked" || status === "unknown" || (status === "working" && agentOf(agent.id)?.asides !== undefined) || this.#asking.has(id) || this.#expected.has(id) || stopped.has(id))).map(async ({ id, status }) => {
       const before = this.#asking.get(id);
       // of a pane that ends just now nothing can be read
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(key(id)))).catch(() => void failed.add(id));
+      const queued = look?.question?.away && look.agent?.asides?.(look.screen);
+      if (queued) alongside.set(id, queued);
       // it waits for nobody meanwhile, and has not finished
       const now = look === undefined ? this.#instead.get(key(id)) : stopped.has(id) ? "unknown" : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (now && (status === "blocked" || (stopped.has(id) && (status === "idle" || status === "done")))) instead.set(key(id), now);
@@ -266,7 +268,7 @@ export class List {
     this.#resting = resting;
     return panes.map((pane) => {
       const { id, status } = pane, question = this.#asking.get(id);
-      if (question) return { ...pane, status: "blocked", since: question.asked };
+      if (question) return alongside.has(id) ? { ...pane, status: "working", asks: alongside.get(id)! } : { ...pane, status: "blocked", since: question.asked };
       // answered: until the next reading it works, for the runtime was read before the screen, and nobody is to hear that it has finished
       if (before.has(id) && !stopped.has(id) && (status === "idle" || status === "done")) return { ...pane, status: "working" };
       return { ...pane, status: instead.get(key(id)) ?? status };
