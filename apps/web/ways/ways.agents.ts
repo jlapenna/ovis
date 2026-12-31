@@ -1373,6 +1373,16 @@ export const AGENT_WAYS: Ways = {
     await until(() => mini.layouts.length > had);
     const { do: what, workspace, branch, repository } = mini.layouts.at(-1) as unknown as Record<string, string>;
     deepEqual([what, workspace, branch, repository], ["new_worktree", "cli", "fix/cart", "/srv/daily/tools"]);
+    // where none has the name, a folder that somebody says is as good
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, name: "renamed" });
+    await open("/new/checkout/worktree");
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    const at = popup.getByRole("textbox", { name: "Directory", exact: true });
+    await see(at);
+    equal(await one("tools").count(), 0);
+    await at.fill("/srv/daily");
+    await one("tools").click();
+    await until(() => create.isEnabled());
     equal(pc.layouts.length, 0);
   } },
 

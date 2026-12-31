@@ -172,8 +172,8 @@ function Beginning({ pcs, at, outbox, open, decided, setBusy, setTitle }: Screen
   const choice = named && !earlier && offered.some(can) && (!pc || may.length > 1) && <Field label={WORDS.pc}><div data-own="" className="flex flex-wrap gap-2" role="group" aria-label={WORDS.pc}>
     {offered.map((one) => <button key={one.address} type="button" {...use("new_pc")} aria-pressed={one === pc} disabled={!can(one)} className={`${CHOICE} rounded-md disabled:opacity-50`} onClick={() => choose(one)}>{one.name || one.address}{says(one) && <span className="text-xs text-dim">{one.connection === "update" ? t.updateOvis : t.connection[one.connection]}</span>}</button>)}
   </div></Field>;
-  // nor is another one offered in its place
-  if ((link || at["pc"]) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
+  // nor is another one offered in its place, but whoever chose another one is there
+  if ((link || at["pc"]) && !(moved && pc && source) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
   // An earlier bookmark may name a PC that cannot open this form yet. Leave the choice of PC in reach.
   if (SERVED && pc?.connection === "update" && pc.address && at["workspace"] === undefined) {
     return <div className="px-5 pt-2 pb-6">{choice}{away && <div className="pt-2 text-dim"><p>{away.troubleOf(pc)}</p><away.Older pc={pc} /></div>}</div>;
@@ -272,7 +272,7 @@ function Form({ place, pcs, pc, own, workspace, moved, link, earlier, tree: want
   }, [made, stands, live]);
 
   // worktrees are made from a workspace on the main checkout: the one this is about, or one that is open in the folder
-  const from = (workspace ? [workspace] : !placed ? [] : workspacesOf(pc).filter((one) => meant === null ? workFolder(pc, one) === folder : one.id === meant)).find(({ worktrees }) => worktrees === "starts" || (workspace && wants && worktrees === "inside"));
+  const from = (workspace ? [workspace] : !placed ? [] : workspacesOf(pc).filter((one) => meant === null ? workFolder(pc, one) === folder : one.id === meant)).find(({ worktrees }) => worktrees === "starts" || ((workspace || moved) && wants && worktrees === "inside"));
   // it stays that one while its shell goes elsewhere
   if (wants && from && meant !== from.id) setMeant(from.id);
   // no form turns into another one by itself: Enter would begin something else than was meant
