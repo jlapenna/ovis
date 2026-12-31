@@ -2,9 +2,12 @@ import EmblaCarousel from "embla-carousel";
 import { WheelGesturesPlugin } from "embla-carousel-wheel-gestures";
 import { goesAside, Swipe } from "./across.ts";
 import { still } from "./moves.ts";
+import { type Use, usedIn } from "./used.ts";
 
 /** Things that lie side by side, of which one is in sight. */
 export interface Row {
+  /** What a swipe to another one is counted as. */
+  uses: Use;
   all: () => number; at: () => number;
   /** Shows the one at that place: it was swiped into sight. */
   go: (at: number) => void;
@@ -42,7 +45,7 @@ export function slides(on: HTMLElement, row: Row): { follow: () => void; stop: (
   // where it cannot run nothing is swiped, and all else goes on
   try { embla = EmblaCarousel(track, { align: "start", containScroll: false, watchSlides: false, watchFocus: false, startIndex: Math.max(0, row.at()) }, [WheelGesturesPlugin()]); } catch { track.remove(); return { follow: () => {}, stop: () => {} }; }
 
-  let frame = 0, /** Where they stood as the fingers came, and to which side these went last. */ from = 0, start = 0, side = 0;
+  let frame = 0, /** Where the fingers came and how far they have gone since, which one was in sight then, and to which side they went last. */ from = 0, far = 0, start = 0, side = 0;
   const moved = new Set<HTMLElement>();
   const put = (): void => {
     const width = track.clientWidth, by = embla.internalEngine().offsetLocation.get();
@@ -58,14 +61,16 @@ export function slides(on: HTMLElement, row: Row): { follow: () => void; stop: (
     put();
     frame = requestAnimationFrame(go);
   };
-  embla.on("pointerDown", () => { from = embla.internalEngine().location.get(); start = embla.selectedScrollSnap(); if (!frame) { row.moves(true); frame = requestAnimationFrame(go); } });
+  // a busy page may draw nothing of it before they have left, so what is drawn does not tell that
+  for (const kind of ["mousedown", "mousemove", "mouseup"] as const) track.addEventListener(kind, ({ clientX }) => { if (kind === "mousedown") from = clientX; far = clientX - from; });
+  embla.on("pointerDown", () => { start = embla.selectedScrollSnap(); if (!frame) { row.moves(true); frame = requestAnimationFrame(go); } });
   embla.on("pointerUp", () => {
-    const at = embla.selectedScrollSnap(), far = embla.internalEngine().location.get() - from;
+    const at = embla.selectedScrollSnap();
     // Embla asks for half of the way or for some haste, and over a whole window a gentle swipe has neither
     if (at === start && Math.abs(far) > Math.min(NEAR, track.clientWidth * .15) && Math.sign(far) === -side) embla.scrollTo(at + side);
     if (still()) embla.scrollTo(embla.selectedScrollSnap(), true);
   });
-  embla.on("select", () => { const at = embla.selectedScrollSnap(); if (at !== row.at()) row.go(at); });
+  embla.on("select", () => { const at = embla.selectedScrollSnap(); if (at === row.at()) return; usedIn(on, row.uses); row.go(at); });
 
   const swipe = new Swipe(), wheel = (event: WheelEvent): void => {
     if (track.contains(event.target as Node) || !swipe.takes(event, () => row.may(event.target as Element) && !goesAside(event.target as Element, on))) return;
