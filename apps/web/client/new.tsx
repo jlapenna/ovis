@@ -136,8 +136,10 @@ function Beginning({ pcs, at, outbox, open, decided, setBusy, setTitle }: Screen
   // by its id: what is begun there may get that name too, and is not what was meant. null where there is none, and undefined until that PC has told what it has, also once more after a new start that gives the ids anew
   const [found, setFound] = useState<{ id: string | null; count: string | undefined }>(), into = found && pc && found.count === countOf(pc) ? found.id : undefined, workspace = !moved ? about : pc && workspacesOf(pc).find(({ id }) => id === into);
   // on another PC it goes on without the one it was opened for
-  const was = useRef(about), source = about ?? (moved ? was.current : undefined);
-  if (about) was.current = about;
+  const was = useRef<{ of: Workspace; count: string | undefined }>(undefined);
+  // after a new start of that PC its id may be another one's
+  if (home && about && (!moved || !was.current || was.current.count === countOf(home))) was.current = { of: about, count: countOf(home) };
+  const source = moved ? was.current?.of : about;
   // Ovis may answer there before what holds its terminals does
   const isTold = (one: PcView): boolean => Boolean(pcOf(one)?.version), stood = useRef<{ pc: string; form: string; isIn: boolean }>(undefined);
   if (moved && pc && into !== undefined) stood.current = { pc: pc.address, form: formOf(pc, workspace), isIn: workspace !== undefined };

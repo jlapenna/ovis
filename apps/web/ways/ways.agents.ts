@@ -1350,6 +1350,22 @@ export const AGENT_WAYS: Ways = {
     equal((mini.layouts.at(-1) as { workspace?: string }).workspace, "cli");
   } },
 
+  "work that goes on on another PC stays that of its workspace, also where the PC that has it starts anew and gives the id to another": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, all: Pc = { ...mini.entities.get("pc") as Pc, runtime: "herdr", run: "one" }, own: Pc = { ...pc.entities.get("pc") as Pc, runtime: "herdr", run: "one" };
+    pc.put(own);
+    mini.put({ ...all, version: null, workspaces: [] });
+    await open("/new/checkout");
+    const title = page.getByRole("dialog").getByRole("heading", { level: 1 });
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await until(async () => await title.textContent() === "New workspace · 맥미니");
+    pc.put({ ...own, run: "two" }, { ...pc.entities.get("workspace:checkout") as Workspace, name: "docs" });
+    await see(page.locator(".list").getByText("docs").first());
+    await Bun.sleep(300);
+    mini.put(all);
+    await until(async () => await title.textContent() === "New tab · checkout-api");
+  } },
+
   "a worktree that is to be made on another PC is one of a repository inside the folder there, not of the one that was chosen here": { ...DESK, async walk({ page, pc, pcs, open }) {
     named(pc, pcs);
     const mini = pcs.get("mini")!, inside = (one: ScriptedPc, id: string, folder: string): void => { const { repo: _, branch: __, ...plain } = one.entities.get(`workspace:${id}`) as Workspace; one.put({ ...plain, folder, worktrees: "inside" }); };
