@@ -87,7 +87,7 @@ function warnIgnored(setting: string, value: string, instead: string): void {
 export function framedSites(): readonly string[] {
   const raw = process.env["OVIS_FRAME_SITES"] ?? "";
   const { origins, invalid } = parseFramedSites(raw);
-  if (invalid) warnIgnored("OVIS_FRAME_SITES", raw, "no site is framed by a window. Expected whitespace-separated https:// or http:// origins with no wildcards, paths or IPv6 addresses.");
+  if (invalid) warnIgnored("OVIS_FRAME_SITES", raw, "no site is framed by a window. Expected at most 32 whitespace-separated https:// or http:// origins with no wildcards, paths or IPv6 addresses.");
   return origins;
 }
 
