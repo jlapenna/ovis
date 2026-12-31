@@ -1336,6 +1336,20 @@ export const AGENT_WAYS: Ways = {
     await until(async () => await title.textContent() === "New tab · checkout-api");
   } },
 
+  "work that goes on on another PC begins in the workspace whose row has the name, not in a worktree of that name under it": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, cli = mini.entities.get("workspace:cli") as Workspace, all = mini.entities.get("pc") as Pc, repo = { id: "/srv/shop/.git", told: true as const };
+    // the worktree comes first there
+    mini.put({ ...cli, repo: { ...repo, linked: false } }, { ...mini.entities.get("pane:flag") as Pane, id: "side", title: "beside it" }, { kind: "tab", id: "side-tab", name: null, shape: { pane: "side" }, alone: null }, { ...cli, id: "tree", name: `worktree-${cli.name}-7fc6`, repo: { ...repo, linked: true }, panes: ["side"], tabs: ["side-tab"], front: "side" }, { ...all, workspaces: ["tree", ...all.workspaces] });
+    await open("/new/checkout");
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await until(async () => await page.getByRole("dialog").getByRole("heading", { level: 1 }).textContent() === "New tab · checkout-api");
+    const had = mini.layouts.length;
+    await page.getByRole("button", { name: "Start", exact: true }).click();
+    await until(() => mini.layouts.length > had);
+    equal((mini.layouts.at(-1) as { workspace?: string }).workspace, "cli");
+  } },
+
   "a PC whose Ovis answers before its terminals do is asked for the workspace of that name once they do": { ...DESK, async walk({ page, pc, pcs, open }) {
     named(pc, pcs);
     const mini = pcs.get("mini")!, all: Pc = { ...mini.entities.get("pc") as Pc, runtime: "herdr", run: "one" };
@@ -1384,6 +1398,9 @@ export const AGENT_WAYS: Ways = {
     await field.fill("build lo");
     const under = shared.locator("ul .title");
     await until(async () => (await under.allTextContents()).join() === "build log,build log too").catch(async () => { throw new Error(`under it stand ${(await under.allTextContents()).join()}`); });
+    // and what can be done with a terminal
+    ok((await menuOf(page, shared.locator("ul a", { hasText: "build log too" }))).includes("Close tab"));
+    await page.keyboard.press("Escape");
     await shared.locator("ul a", { hasText: "build log too" }).click();
     await until(() => page.url().includes("/pc/mini/pane/logs"));
   } },
@@ -1404,6 +1421,7 @@ export const AGENT_WAYS: Ways = {
     await row("--retry 옵션").locator("a").click({ button: "right" });
     await see(entry(page, "Close workspace"));
     await see(entry(page, "Close tab"));
+    await see(entry(page, "New tab with agent…"));
     await page.keyboard.press("Escape");
     // its first agent has a row once the pointer is gone, and until then the one of its PC stays
     const terminal = pcs.get("hatch")!.entities.get("pane:copy") as Pane;

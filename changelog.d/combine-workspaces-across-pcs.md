@@ -4,7 +4,7 @@
   the name of its PC, and the **+** opens the form for new work, with the PC, the directory
   and the agent. The keys for the next and the previous workspace follow these rows, and
   so does the folded strip. The choice is kept on this device.
-- **New agent tab** asks on which PC, too: the agent begins in the workspace of that name there, or in a
+- **New tab with agent…** asks on which PC, too: the agent begins in the workspace of that name there, or in a
   new one where that PC has none.
 
 ### Changed

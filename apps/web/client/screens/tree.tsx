@@ -80,7 +80,7 @@ export function Twigs({ twigs, given, menuOf, fold, head, isPinned, names = fals
     // the row of a worktree stands for its terminals too
     const isHere = (id: string): boolean => given.chosen === `${agent.pc.address}|${id}`, lit = isHere(agent.pane.id) || (worktree?.panes.some(isHere) === true && !seen.some(({ pane }) => isHere(pane.id)));
     return <><AgentRow {...{ rows, step, lit }} place={agent} of="twig" faint folds={helpers.length > 0 ? { open, turn: () => fold(agent, !open) } : undefined}
-      behind={[names && agent.pc.name, worktree && nameOf(worktree), worktree && branchNote(worktree), agent.pane.topic]} {...(worktree || names) && { menu: menuOf(agent.pc, worktree ?? agent.workspace) }} {...worktree && { worktree }}>{isPinned(agent) && pin}{worktree?.pulls && <PullMark pulls={worktree.pulls} of={agent.pc.watch ? undefined : `${agent.pc.address}|${worktree.id}`} small />}</AgentRow>{helpersAt(step === 1 ? 2 : 3, seen)}</>;
+      behind={[names && agent.pc.name, worktree && nameOf(worktree), worktree && branchNote(worktree), agent.pane.topic]} {...(worktree || names) && /* a terminal that is found has its own menu */ agent.pane.agent && { menu: menuOf(agent.pc, worktree ?? agent.workspace) }} {...worktree && { worktree }}>{isPinned(agent) && pin}{worktree?.pulls && <PullMark pulls={worktree.pulls} of={agent.pc.watch ? undefined : `${agent.pc.address}|${worktree.id}`} small />}</AgentRow>{helpersAt(step === 1 ? 2 : 3, seen)}</>;
   };
   return <ul>{twigs.map((twig) => {
     const { workspace, families } = twig, one = workspace && !twig.several && families[0];

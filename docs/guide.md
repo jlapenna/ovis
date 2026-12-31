@@ -652,7 +652,7 @@ The PCs of your Ovis account are in the sidebar of every device signed in to it,
 
 To see your work without regard to the PC it runs on, open the **PCs** button at the foot of the list and choose **Combine workspaces with the same name**. Workspaces of one name, such as `Homelab` on three PCs, then stand in one row, which opens where you were last in any of them. Under it are its PCs, or with **Agents under workspaces** on, its agents, each with the name of its PC. A PC has a row of its own only while it cannot be reached, reports a problem or holds web pages you still have open. The **+** at the top of the list opens the form for new work, where you pick the PC, the directory and the agent. The choice is kept on this device. To rename or reorder PCs and workspaces, turn it off.
 
-**New agent tab** asks on which PC to begin, combined or not: in the workspace of that name there, or in a new one where that PC has none.
+**New tab with agent…** asks on which PC to begin, combined or not: in the workspace of that name there, or in a new one where that PC has none.
 
 **Settings → PCs & devices → Connect** has two tabs:
 

@@ -36,7 +36,7 @@ import { fetch, HOME, isOwn, NARROW, screenAt, SERVED } from "./way.ts";
 import { useAway } from "./why.tsx";
 import { language, t } from "./words.ts";
 import { awayAt, use, usedAt, usedIn } from "./used.ts";
-import { calledAs, nameOf as nameOfWorkspace } from "./workspaces.ts";
+import { calledAs, nameOf as nameOfWorkspace, treeOf } from "./workspaces.ts";
 import { newTree, type Tree, treeFor, treeName } from "./tree-names.ts";
 import { draftOf, keepDraft, Repositories, TreeFields, Trees, treeWords } from "./worktree.tsx";
 
@@ -194,8 +194,8 @@ function linkedTo(pc: PcView, named = ""): Workspace | undefined {
   return same.length === 1 ? same[0] : undefined;
 }
 
-/** The workspace of that PC which the list puts in one row with this one. */
-const sameOn = (pc: PcView, workspace: Workspace): Workspace | undefined => listedOf(pc).find((one) => calledAs(one) === calledAs(workspace));
+/** The workspace of that PC which the list puts in one row with this one; a worktree that stands under another one there only where no row has the name. */
+const sameOn = (pc: PcView, workspace: Workspace): Workspace | undefined => { const all = listedOf(pc); return [...treeOf(all).map((branch) => branch.workspace), ...all].find((one) => calledAs(one) === calledAs(workspace)); };
 
 const CHOICE = "flex min-h-8.5 max-w-full items-center gap-2 border border-line px-3 text-sm hover:bg-hover aria-pressed:border-accent aria-pressed:bg-accent-soft aria-pressed:text-strong touch:min-h-11";
 const BUTTON = "h-8.5 flex-none rounded-md px-3 text-sm font-medium disabled:opacity-50 touch:h-11 sheet:h-11";
