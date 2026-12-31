@@ -23,7 +23,7 @@ interface Known {
   /** And which of it failed last. */
   failed: number;
   /** The conversation that was read last, and since when the terminal shows the same. `still`: that chat without its entries, for while nothing answers. */
-  read?: { conversation: string; still: Chat; shows: string; since: number } | undefined;
+  read?: { conversation: string; still: Chat; /** By so much the clock here is ahead of the one there, where that is told. */ ahead: number | undefined; shows: string; since: number } | undefined;
   /** After it could not be read, when it is worth another try, and how often that time came: the terminal may show nothing new by then. */
   again?: { at: number | null; times: number };
 }
@@ -51,7 +51,10 @@ export class ChatsThere {
       known.failed = Math.max(known.failed, order);
       this.#tryAgain(known, Date.now() + NONE_MS);
       // a line that fails for a moment changes nothing of what somebody has there, nor of what waits beside it
-      if (known.read && known.read.conversation === from.conversation && from.after !== undefined) return { ...known.read.still, after: from.after };
+      if (known.read && known.read.conversation === from.conversation && from.after !== undefined) {
+        const { still, ahead } = known.read;
+        return { ...still, after: from.after, ...ahead !== undefined && { clock: Date.now() - ahead } };
+      }
       // the terminal is no page before another one: it would take the place of the whole chat
       if (from.before !== undefined) throw error;
       return null;
@@ -65,7 +68,7 @@ export class ChatsThere {
     if (chat?.from !== "record") { if (newest) known.read = undefined; return null; }
     // what its program can be asked is asked there alone, and what "Send now" goes by is read there alone
     const { program: _program, now: _now, ...told } = chat;
-    if (newest && chat.conversation !== null) known.read = { shows: "", since: Date.now(), ...known.read, conversation: chat.conversation, still: { ...told, clock: undefined, entries: [], before: null, fresh: false } };
+    if (newest && chat.conversation !== null) known.read = { shows: "", since: Date.now(), ...known.read, conversation: chat.conversation, still: { ...told, clock: undefined, entries: [], before: null, fresh: false }, ahead: told.clock && Date.now() - told.clock };
     return told;
   }
 
