@@ -1,5 +1,5 @@
 import { expect, it } from "bun:test";
-import type { Entity, Pin } from "../../../packages/wire/v1.ts";
+import type { Entity, Pane, Pin } from "../../../packages/wire/v1.ts";
 import type { PcView } from "./pc.ts";
 import type { StripPc } from "./strip-groups.ts";
 
@@ -53,4 +53,12 @@ it("has one project for workspaces of one name on several PCs once they stand to
   const said = (groups: readonly StripPc[]): unknown => groups.map(({ pc: one, projects }) => [one?.name, projects.map(({ tag, pc: only, items }) => [tag, only?.name, items.map(({ key }) => key)])]);
   expect(said(stripTogether([own, mini]))).toEqual([[undefined, [["a", "local", ["|a1"]], ["homelab", undefined, ["|b1", "|b3", "/pc/mini|c1"]], ["d", "mini", ["/pc/mini|d1"]]]]]);
   expect(said(stripPcs([own, mini]))).toEqual([["local", [["a", "local", ["|a1"]], ["b", "local", ["|b1", "|b3"]]]], ["mini", [["c", "mini", ["/pc/mini|c1"]], ["d", "mini", ["/pc/mini|d1"]]]]]);
+});
+
+it("leaves out the graph of an OmO on each PC of one row, but for who is in it", () => {
+  const graph = (at: PcView, id: string): PcView => ({ ...at, entities: new Map(at.entities).set(`pane:${id}`, { ...at.entities.get(`pane:${id}`) as Pane, title: "DAG · 01a10998" }) });
+  const own = graph(pc("", null, [{ id: "a", name: "Shop", panes: ["a1", { id: "a2", agent: false }] }]), "a2"), mini = graph(pc("/pc/mini", "mini", [{ id: "c", name: "shop", panes: ["c1", { id: "c2", agent: false }] }]), "c2");
+  const keys = (chosen?: string): string[] => stripTogether([own, mini], chosen).flatMap(({ projects }) => projects.flatMap(({ items }) => items.map(({ key }) => key)));
+  expect(keys()).toEqual(["|a1", "/pc/mini|c1"]);
+  expect(keys("/pc/mini|c2")).toEqual(["|a1", "/pc/mini|c1", "/pc/mini|c2"]);
 });

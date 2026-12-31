@@ -1350,6 +1350,32 @@ export const AGENT_WAYS: Ways = {
     equal((mini.layouts.at(-1) as { workspace?: string }).workspace, "cli");
   } },
 
+  "a worktree that is to be made on another PC is one of a repository inside the folder there, not of the one that was chosen here": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, inside = (one: ScriptedPc, id: string, folder: string): void => { const { repo: _, branch: __, ...plain } = one.entities.get(`workspace:${id}`) as Workspace; one.put({ ...plain, folder, worktrees: "inside" }); };
+    inside(pc, "checkout", "/home/me/daily");
+    inside(mini, "cli", "/srv/daily");
+    pc.repositories = ["app", "site"].map((name) => ({ path: `/home/me/daily/${name}`, branch: "main" }));
+    mini.repositories = ["app", "tools"].map((name) => ({ path: `/srv/daily/${name}`, branch: "main" }));
+    await open("/new/checkout/worktree");
+    const popup = page.getByRole("dialog"), one = (name: string): Locator => popup.getByRole("group", { name: "Repository" }).getByRole("button", { name }), create = popup.getByRole("button", { name: "Create worktree" });
+    await one("site").click();
+    await until(() => create.isEnabled());
+    await page.getByRole("group", { name: "PC", exact: true }).getByRole("button", { name: "맥미니", exact: true }).click();
+    await see(one("tools"));
+    equal(await one("site").count(), 0);
+    await see(popup.getByText("Choose a repository first."));
+    equal(await create.isDisabled(), true);
+    await one("tools").click();
+    await popup.getByRole("textbox", { name: "Branch", exact: true }).fill("fix/cart");
+    const had = mini.layouts.length;
+    await create.click();
+    await until(() => mini.layouts.length > had);
+    const { do: what, workspace, branch, repository } = mini.layouts.at(-1) as unknown as Record<string, string>;
+    deepEqual([what, workspace, branch, repository], ["new_worktree", "cli", "fix/cart", "/srv/daily/tools"]);
+    equal(pc.layouts.length, 0);
+  } },
+
   "a PC whose Ovis answers before its terminals do is asked for the workspace of that name once they do": { ...DESK, async walk({ page, pc, pcs, open }) {
     named(pc, pcs);
     const mini = pcs.get("mini")!, all: Pc = { ...mini.entities.get("pc") as Pc, runtime: "herdr", run: "one" };
