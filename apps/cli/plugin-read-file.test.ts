@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { createNext } from "../../packages/api/index.ts";
 import type { Runtime } from "../../packages/api/runtime.ts";
 import { MOST_AT_ONCE } from "../../packages/wire/read-file.ts";
-import { heldBy } from "./plugin-read-file.ts";
+import { heldBy, withoutClock } from "./plugin-read-file.ts";
 
 /** Another machine: its person's folder, the `ovis` command there, and the Ovis that runs there. */
 const root = realpathSync(mkdtempSync(join(tmpdir(), "read-file-"))), shop = join(root, "shop"), records = join(root, "records");
@@ -85,6 +85,11 @@ it.skipIf(process.platform === "win32")("reads what is said in a terminal of ano
   expect(out.toString().split("\n")[1]).toBe('{"left":true}');
   expect(await Promise.all([{ pane: ".." }, { pane: "" }, { pane: "t1", entry: ".." }, { pane: "t1", n: 0 }, { pane: "t1", entry: "e", n: "../../files" }].map(chat))).toEqual(Array(5).fill({ code: 3 }));
 }, 60_000);
+
+it("gives the parts of a chat one tag whenever each is asked for, and the time beside them", () => {
+  const [one, other] = [1_000, 2_000].map((clock) => withoutClock(JSON.stringify({ from: "record", entries: [], clock })));
+  expect([one!.whole.toString(), one!.whole.equals(other!.whole), one!.clock, other!.clock]).toEqual(['{"from":"record","entries":[]}', true, 1_000, 2_000]);
+});
 
 it("knows whose the other end of its own connection is, and not of another one to that port", () => {
   const row = (local: string, remote: string, state: string, uid: number, inode = 1234): string => `   0: 0100007F:${local} 0100007F:${remote} ${state} 00000000:00000000 00:00000000 00000000  ${uid}        0 ${inode} 1 0 100 0 0 10 0`;

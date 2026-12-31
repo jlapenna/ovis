@@ -14,8 +14,8 @@ export interface Asked {
   skip: number;
 }
 
-/** `off`: an Ovis is installed there, and none runs that is known to be this person's. `more`: the answer goes on behind these bytes. Each part is asked for anew, and the `etag` among the headers tells that it is of the same answer. */
-export type Told = { off: true } | { status: number; headers: Record<string, string>; more: boolean };
+/** `off`: an Ovis is installed there, and none runs that is known to be this person's. `more`: the answer goes on behind these bytes. Each part is asked for anew, and the `etag` among the headers tells that it is of the same answer. `clock`: the one that a chat says, which goes on between two parts and so is not in their bytes. */
+export type Told = { off: true } | { status: number; headers: Record<string, string>; more: boolean; clock?: number | undefined };
 
 /** herdr-core carries 8 MB of what a program says: what stands before the bytes has room in the rest. */
 export const MOST_AT_ONCE = 7_000_000;

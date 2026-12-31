@@ -169,6 +169,16 @@ it("puts together what comes in parts, and gives a picture only as one", async (
   expect([await chats.picture("t1", "c1", "e1", 0), await chats.picture("t1", "c1", "e1", 1)]).toEqual([{ type: "image/png", data: Buffer.from("png").toString("base64") }, null]);
 });
 
+it("says what the clock of that machine does, by which its entries have their times, and nothing where that is not known", async () => {
+  let up = true;
+  const { runtime } = lab(({ skip }) => up ? { code: 0, out: Buffer.from(`${JSON.stringify({ status: 200, headers: { etag: "s1" }, more: skip === 0, clock: 1_000 + skip })}\n${skip === 0 ? JSON.stringify(page("c1")).slice(0, 40) : JSON.stringify(page("c1")).slice(40)}`), cut: false } : failed(3));
+  const next = createNext(runtime), clock = async (query = ""): Promise<unknown> => (await (await next.fetch(new Request(`http://ovis/v1/panes/t1/chat${query}`)))!.json() as Chat).clock;
+  expect(await clock()).toBe(1_040);
+  up = false;
+  expect(await clock("?conversation=c1&after=9")).toBeUndefined();
+  await next.stop();
+});
+
 it("puts no parts of two answers together, though they would be one", async () => {
   const one = JSON.stringify(page("c1")), other = one.replace("It works again.", "It broke, again.".slice(0, 15));
   for (const tags of [["s1", "s2"], [undefined, undefined]]) {

@@ -13,7 +13,7 @@ const MOST = 64_000_000;
 const REST_MS = 2_500;
 
 type Wanted = Omit<AskedChat, "skip">;
-interface Answer { status: number; type: string; bytes: Buffer }
+interface Answer { status: number; type: string; bytes: Buffer; clock?: number | undefined }
 const unread = (): Error => new Error("The Ovis on that machine did not read it");
 
 /** What is known of a pane there. */
@@ -65,7 +65,7 @@ export class ChatsThere {
     if (chat?.from !== "record") { if (newest) known.read = undefined; return null; }
     // what its program can be asked is asked there alone, and what "Send now" goes by is read there alone
     const { program: _program, now: _now, ...told } = chat;
-    if (newest && chat.conversation !== null) known.read = { shows: "", since: Date.now(), ...known.read, conversation: chat.conversation, still: { ...told, entries: [], before: null, fresh: false } };
+    if (newest && chat.conversation !== null) known.read = { shows: "", since: Date.now(), ...known.read, conversation: chat.conversation, still: { ...told, clock: undefined, entries: [], before: null, fresh: false } };
     return told;
   }
 
@@ -103,7 +103,7 @@ export class ChatsThere {
     const got = await this.#ask({ pane, query: queryOf(asked) });
     // it answers 404 also for a record that it could not read just now
     if (got && got.status !== 200) throw unread();
-    return got && JSON.parse(got.bytes.toString("utf8")) as Chat;
+    return got && { ...JSON.parse(got.bytes.toString("utf8")) as Chat, ...got.clock !== undefined && { clock: got.clock } };
   }
   async detail(pane: string, entry: string, asked: Record<string, string | undefined>): Promise<Detail | null> { return this.#json<Detail>({ pane, entry, query: queryOf(asked) }); }
   async picture(pane: string, entry: string, n: number, asked: Record<string, string | undefined>): Promise<Picture | null> {
@@ -151,7 +151,7 @@ export class ChatsThere {
       parts.push(bytes);
       skip += bytes.length;
       if (skip > MOST || (told.more && bytes.length === 0)) throw new Error("That is too much");
-      if (!told.more) return { status: told.status, type: told.headers["content-type"] ?? "", bytes: Buffer.concat(parts) };
+      if (!told.more) return { status: told.status, type: told.headers["content-type"] ?? "", bytes: Buffer.concat(parts), clock: told.clock };
     }
   }
 }

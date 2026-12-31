@@ -38,9 +38,15 @@ export const readChatCommand = (): Promise<number> => reads("read-chat", async (
   const answer = left ? await askHere(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(left) }) : await askHere(`${path}${within}?${asked}`, {});
   if (answer === null) return await tell({ off: true });
   // unlike a file it has no tag that tells that its parts belong together: it is read whole each time, and given one
-  const whole = await answer.bytes(), headers = { ...Object.fromEntries(answer.headers), etag: `"${createHash("sha256").update(whole).digest("hex")}"` };
-  return await tell({ status: answer.status, headers, more: whole.length > skip + MOST_AT_ONCE }, whole.subarray(skip, skip + MOST_AT_ONCE));
+  const { whole, clock } = answer.ok && entry === undefined && !left ? withoutClock(await answer.text()) : { whole: await answer.bytes() }, headers = { ...Object.fromEntries(answer.headers), etag: `"${createHash("sha256").update(whole).digest("hex")}"` };
+  return await tell({ status: answer.status, headers, more: whole.length > skip + MOST_AT_ONCE, clock }, whole.subarray(skip, skip + MOST_AT_ONCE));
 });
+
+/** A chat, and beside it what the clock said: with that in it no two answers would be the same. */
+export function withoutClock(said: string): { whole: Buffer; clock?: number | undefined } {
+  const { clock, ...chat } = JSON.parse(said) as { clock?: number };
+  return { whole: Buffer.from(JSON.stringify(chat)), clock };
+}
 
 /** By 1 the launcher says that there is no Ovis, and by 2 an older one that it does not know the word. */
 async function reads(word: string, read: () => Promise<number>): Promise<number> {
