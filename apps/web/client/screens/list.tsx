@@ -139,7 +139,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
     const words = silent && !first || first !== undefined && (troubleIn(sent, first) || openIn(sent, first) || herdr && !first.pane.failed && statusOf(first) === "blocked");
     // a name is written in the row of that one alone: two fields would take the focus from each other
     if (alone.at !== undefined && writes?.at === alone.at) return <div className={`${ROW} ${place === "under" ? "min-h-6.5 pl-8" : "min-h-7"}`}><span className={place === "under" ? "w-3.5 flex-none" : SIGN} /><Naming {...writes} /></div>;
-    return <><a {...use("list_workspace")} href={linkTo(pc, opens.pane.id)} data-menu={ofRow} data-asked={onMenu ? "" : undefined} data-workspace={alone.at} title={(alone.hint ?? [name]).filter(Boolean).join(" · ") || undefined} aria-current={lit ? "page" : undefined}
+    return <><a {...awayAt(pc.address)} {...use("list_workspace")} href={linkTo(pc, opens.pane.id)} data-menu={ofRow} data-asked={onMenu ? "" : undefined} data-workspace={alone.at} title={(alone.hint ?? [name]).filter(Boolean).join(" · ") || undefined} aria-current={lit ? "page" : undefined}
       className={`peer ${ROW} ${onMenu ? "bg-accent-soft text-strong shadow-[inset_0_0_0_1px_var(--accent)] aria-[current]:font-semibold" : `${OPENS} group-hover/row:bg-row-hover ${place === "under" ? "text-name" : "text-text"}`} touch:min-h-11 ${asks ? "touch:pr-11" : ""} ${ofRow === undefined || !words ? "" : pulls ? "pr-9" : asks ? "group-hover/row:pr-9 group-has-focus-visible/row:pr-9" : ""} ${place === "under" ? "min-h-6.5 pl-8" : "min-h-7"}`}>
       {/* where others are under it, its sign is the button that folds them */}
       {/* of a worktree: the agent a press on it opens, as today's list has it */}
@@ -200,13 +200,13 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
   const isLit = (twigs: readonly Twig[]): boolean => twigs.some(({ families }) => families.some(({ agent, seen }) => [agent, ...seen].some((one) => keyOf(one) === chosen)));
   /** What stands under a row by its agents. One of `mains` has the name of its PC there. */
   const twigsUnder = (twigs: readonly Twig[], mains?: ReadonlySet<Workspace>): ReactNode => grown && twigs.length > 0 && <grown.Twigs given={{ ...given, asked: asked ?? undefined }} {...{ twigs, isPinned: (place) => tree === "alone" && pinned.includes(keyOf(place)) }} names={mains !== undefined} menuOf={(pc, other) => menuOf("workspace", pc, other.id)} fold={(agent, open) => fold(`helpers:${keyOf(agent)}`, open)}
-    head={(twig) => <div className="group/row relative">{row(twig.pc, twig.workspace!, [], "under", { hidden: twig.hidden, here: isLit([twig]), folds: twig.several }, mains && { pc: mains.has(twig.workspace!) ? "instead" : "beside" })}{twig.several && folds(twig.pc, twig.workspace!, twig.open, t.agentsOf(nameOf(twig.workspace!)), 1)}</div>} />;
+    head={(twig) => <div {...awayAt(twig.pc.address)} className="group/row relative">{row(twig.pc, twig.workspace!, [], "under", { hidden: twig.hidden, here: isLit([twig]), folds: twig.several }, mains && { pc: mains.has(twig.workspace!) ? "instead" : "beside" })}{twig.several && folds(twig.pc, twig.workspace!, twig.open, t.agentsOf(nameOf(twig.workspace!)), 1)}</div>} />;
   /** A workspace and what stands under it. */
   const line = ({ pc, branch }: Member, as: Held | null): ReactNode => {
     const { workspace, under } = branch, open = word !== "" || isUnfolded(pc, workspace), isHere = (other: Workspace): boolean => other.panes.some((pane) => chosen === `${pc.address}|${pane}`);
     // the one that is open beside the list stays in sight
     const shown = under.filter((other) => open || isHere(other)), twigs = tree && twigsIn([{ pc, branch }], as), place = (twigs?.keys.length ?? under.length) > 0 ? "head" : "top";
-    return <li key={`${pc.address}|${workspace.id}`} ref={joins} className={`workspace ${together && !isOn(pc) ? "opacity-60" : ""}`}>
+    return <li key={`${pc.address}|${workspace.id}`} ref={joins} {...awayAt(pc.address)} className={`workspace ${together && !isOn(pc) ? "opacity-60" : ""}`}>
       <div className="group/row relative">
         {row(pc, workspace, under.filter((other) => !shown.includes(other)), place, twigs ? { hidden: twigs.hidden, here: isLit(twigs.twigs), folds: place === "head" } : undefined, together ? { pc: "hint" } : undefined)}
         {place === "head" && folds(pc, workspace, open, (tree ? t.agentsOf : t.worktreesOf)(nameOf(workspace)), 0)}
@@ -336,7 +336,7 @@ function PcButton({ all, pcs, on, own, backAt }: { all: readonly PcView[]; pcs: 
         return { id: `pc:${pc.address}`, icon: Monitor, label: pc.name, uses: "list_pc", hint: hint(pc), on: pc === on, ...leads, ...index === 0 ? { part: t.pcs } : {} };
       }),
       ...others.filter(({ server }) => !server || !known.has(server)).map(({ id, name, hint, open }): Choice => ({ id: `elsewhere:${id}`, icon: Monitor, label: name, uses: "list_pc", hint, on: false, act: () => { open().catch((error: unknown) => { console.warn("Ovis: that PC was not opened", error); }); } })),
-      ...pcs.length > 1 ? [{ id: "together", icon: Monitor, label: t.together, on: togetherNow(), part: "", act: () => keepTogether(!togetherNow()) }] : [],
+      ...pcs.length > 1 ? [{ id: "together", icon: Monitor, label: t.together, uses: "list_together" as const, on: togetherNow(), part: "", act: () => keepTogether(!togetherNow()) }] : [],
       ...isOn(on) && canBegin(all, on) ? [{ icon: Plus, label: t.newWork, uses: "list_new" as const, part: "", href: `${HOME}${on.address}/new` }] : [],
       ...choosePc ?? allPcs ? [{ icon: Undo2, label: t.yourPcs, uses: "list_all_pcs" as const, part: "", act: choosePc ?? (() => { void allPcs!().then((at) => { location.assign(at); }); }) }] : [],
       ...own.watch ? [] : [{ icon: Plus, label: t.addPc, uses: "devices_add_pc" as const, part: "", href: DOOR ?? devicesAt() }, { icon: Settings, label: t.managePcs, uses: "list_manage_pcs" as const, href: devicesAt() }],
