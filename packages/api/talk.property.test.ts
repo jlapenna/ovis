@@ -349,7 +349,7 @@ it("sends nothing into a dialog or a list that came up in the place of the line,
 });
 
 /** Each question that was recorded, by its rows, but for one that stands beside the line and leaves it to messages. */
-const asking = new Map(recordings().flatMap(({ agent, file }): [string, { agent: typeof agent; rows: string[] }][] => { const rows = /\.(?:txt|ansi)$/.test(file) ? readFileSync(file, "utf8").trimEnd().split(/\r?\n/) : []; const question = agent.question?.(rows.join("\n")); return question && !question.away ? [[`${agent.id}: ${basename(file)}`, { agent, rows }]] : []; }));
+const asking = new Map(recordings().flatMap(({ agent, file }): [string, { agent: typeof agent; rows: string[] }][] => { const rows = /\.(?:txt|ansi)$/.test(file) ? readFileSync(file, "utf8").trimEnd().split(/\r?\n/) : []; const screen = rows.join("\n"), question = agent.question?.(screen); return question && !(question.away && agent.asides?.(screen)) ? [[`${agent.id}: ${basename(file)}`, { agent, rows }]] : []; }));
 /** Gemini leaves its line under an approval where somebody has set that, and in a pane this low nothing in sight tells that from what a tool said. */
 const least = (of: string): number => of === "gemini: 0.74.1-approve-drawer.ansi" ? 14 : 3;
 it("types nothing into a question of any agent, however few of its last rows the pane has and whatever the runtime calls it (#8951)", async () => {

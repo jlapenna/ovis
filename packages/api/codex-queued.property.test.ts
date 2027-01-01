@@ -155,3 +155,15 @@ it("never sends the words that an empty line shows by itself, as nothing tells w
     }
   });
 });
+
+it("types no answer with an empty line in it where there are no choices, as it could not be read back (#8954)", async () => {
+  const free = open.replace(/  › 1\.[^]*?\n \n  enter/, "  Type your answer\n \n  enter");
+  await inNoTime(async () => {
+    for (const text of ["Bakery\n\nFlorist", "Bakery\n \nFlorist"]) {
+      const f = pane("codex", () => free, () => ({ status: "working" }));
+      expect(await f.answer(text)).not.toBe("delivered");
+      expect(f.typed).toEqual([]);
+    }
+  });
+  expect(codex.press!(free, { options: [], text: "Bakery\nFlorist\n" })).toMatchObject({ text: "Bakery\nFlorist\n" });
+});

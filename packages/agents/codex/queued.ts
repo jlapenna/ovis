@@ -71,6 +71,8 @@ export function queuedPress(screen: Screen, { options, text }: Choice, count = 0
   if (text && Array.from(text).some(char => { const code = char.codePointAt(0)!; return code < 32 && code !== 10 || code >= 127 && code <= 159; })) return null;
   // the line says the same while it is empty, so nothing could tell whether these words have arrived
   if (text && EMPTY.includes(text.replace(/\s+/g, " ").trim())) return null;
+  // without choices the last paragraph is the answer: one with an empty line in it would read as part of the question
+  if (text && asked.options.length === 0 && /\n\s*\n/.test(text.trim())) return null;
   const row = text ? write : asked.options.findIndex(option => option.id === options[0]);
   if (row < 0 || options.length !== (text ? 0 : 1)) return null;
   const isEmpty = EMPTY.includes(joined(answer)), isOurs = Boolean(text) && showsText(answer, text!);
