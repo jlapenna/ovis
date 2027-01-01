@@ -27,6 +27,6 @@ export const MOST_AT_ONCE = 7_000_000;
  */
 export interface AskedChat { pane: string; entry?: string; n?: number; query: string; skip: number; left?: AskedLeft }
 
-/** Asks instead, with `POST`, whether the pane is in another conversation by now: `{ left }`. `said`: words of ours that stand in its line for messages. */
-export const AskedLeft = z.object({ conversation: z.string().check(z.minLength(1)), said: z.string(), program: z.optional(z.string()), stopping: z.optional(z.literal(true)) });
+/** Asks instead, with `POST`, whether the pane is in another conversation by now: `{ left }`. `said`: words of ours that stand in its line for messages. `conversation`: null for one that has no name yet, as nothing is said in it. */
+export const AskedLeft = z.object({ conversation: z.nullable(z.string().check(z.minLength(1))), said: z.string(), program: z.optional(z.string()), stopping: z.optional(z.literal(true)) });
 export type AskedLeft = z.infer<typeof AskedLeft>;

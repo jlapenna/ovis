@@ -408,7 +408,7 @@ export class Chats {
    * A terminal-only action names no record: its target is the pane's process. */
   async hasLeft(pane: string, conversation?: string | null, said = "", check: { stopping?: true; program?: string | undefined } = {}): Promise<boolean> {
     // where nobody there can tell, nothing goes into a terminal that may show another one by now
-    if (this.there && conversation) return await this.there.hasLeft(pane, { conversation, said, ...check }).catch(() => true);
+    if (this.there && (conversation || (conversation === null && this.there.isRecord(pane)))) return await this.there.hasLeft(pane, { conversation, said, ...check }).catch(() => true);
     const before = this.#known.get(pane);
     // An unnamed action on an unproven pane follows the terminal's ordinary
     // path. A prior proof still protects an unnamed action from a switch.

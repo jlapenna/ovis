@@ -22,6 +22,8 @@ interface Known {
   answered: number;
   /** And which of it failed last. */
   failed: number;
+  /** What was shown of it last is a record there, also one without a name yet, and not the terminal. */
+  record?: boolean;
   /** The conversation that was read last, and since when the terminal shows the same. `still`: that chat without its entries, for while nothing answers. */
   read?: { conversation: string; still: Chat; /** By so much the clock here is ahead of the one there, where that is told. */ ahead: number | undefined; shows: string; since: number } | undefined;
   /** After it could not be read, when it is worth another try, and how often that time came: the terminal may show nothing new by then. */
@@ -55,8 +57,9 @@ export class ChatsThere {
         const { still, ahead } = known.read;
         return { ...still, after: from.after, ...ahead !== undefined && { clock: Date.now() - ahead } };
       }
-      // the terminal is no page before another one: it would take the place of the whole chat
-      if (from.before !== undefined) throw error;
+      // the terminal is no page before another one, nor what comes after one that somebody still has: it would take the place of the whole chat
+      if (from.before !== undefined || (from.conversation && from.after !== undefined)) throw error;
+      if (order > known.answered) known.record = false;
       return null;
     }
     const known = this.#of(pane);
@@ -64,7 +67,7 @@ export class ChatsThere {
     if (order > known.failed) this.#tryAgain(known, Date.now() - this.#none < NONE_MS ? this.#none + NONE_MS : null);
     // one that was asked for later may have come first, and knows more
     const newest = order > known.answered;
-    if (newest) known.answered = order;
+    if (newest) Object.assign(known, { answered: order, record: chat?.from === "record" });
     if (chat?.from !== "record") { if (newest) known.read = undefined; return null; }
     // what its program can be asked is asked there alone, and what "Send now" goes by is read there alone
     const { program: _program, now: _now, ...told } = chat;
@@ -114,6 +117,9 @@ export class ChatsThere {
     // it becomes one of this origin
     return got?.status === 200 && /^image\/(?:png|jpeg|gif|webp)$/.test(got.type) ? { type: got.type, data: got.bytes.toString("base64") } : null;
   }
+
+  /** Whether somebody may look at a record of that pane: the Ovis there tells whether it is still in it. */
+  isRecord(pane: string): boolean { return this.#known.get(pane)?.record === true; }
 
   /** The word of the Ovis there, which looks anew each time: an answer to somebody else's question is none, nor is one that does not say it. */
   async hasLeft(pane: string, left: AskedLeft): Promise<boolean> {

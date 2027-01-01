@@ -204,3 +204,41 @@ it("tells of something new when the terminal shows it, and once more when that r
   const rest = await mark();
   expect([new Set([first, second, rest]).size, await mark()]).toEqual([3, rest]);
 });
+
+it("keeps a chat that somebody still has from before a new start, where the first read of it fails", async () => {
+  let no = failed(3);
+  const { chats } = lab(() => no);
+  for (no of [failed(3), told("{}", { status: 404 })]) await expect(chats.read("t1", { conversation: "c1", after: "9" })).rejects.toThrow("did not read it");
+  // who has none yet sees the terminal, and so does everybody where no Ovis can read it
+  expect((await chats.read("t1")).from).toBe("screen");
+  no = failed(127);
+  expect((await chats.read("t1", { conversation: "c1", after: "9" })).from).toBe("screen");
+});
+
+it("asks the Ovis there also about a chat without a name yet, and nobody where the terminal is all there is", async () => {
+  const unsaid = told(JSON.stringify(page("", { conversation: null, entries: [], after: null } as Partial<Chat>))), left = told('{"left":true}'), stays = told('{"left":false}');
+  let read: Ran = unsaid, says = left;
+  const { chats, asked } = lab((one) => one.left ? says : read), hasLeft = (): Promise<boolean> => chats.hasLeft("t1", null, "half a line");
+  expect(await chats.read("t1")).toMatchObject({ from: "record", conversation: null });
+  expect(await hasLeft()).toBe(true);
+  expect(asked.at(-1)!.left).toEqual({ conversation: null, said: "half a line" });
+  says = stays;
+  expect(await hasLeft()).toBe(false);
+  // one that has a name by now is another one for whoever still sees the empty chat
+  read = told(JSON.stringify(page("c1")));
+  await chats.read("t1");
+  says = left;
+  expect(await hasLeft()).toBe(true);
+  for (const none of [failed(3), told(JSON.stringify(page("x", { from: "screen", conversation: null } as Partial<Chat>))), failed(127)]) {
+    const terminal = lab((one) => one.left ? left : none);
+    expect((await terminal.chats.read("t1")).from).toBe("screen");
+    expect([await terminal.chats.hasLeft("t1", null), terminal.asked.some((one) => one.left)]).toEqual([false, false]);
+  }
+});
+
+it("answers another PC also about a chat without a name", async () => {
+  const asked: unknown[] = [], chats = { hasLeft: async (...one: unknown[]) => { asked.push(one); return false; } } as unknown as Chats, next = createNext({ kind: "herdr-core" } as unknown as Runtime, null, null, chats);
+  const ask = async (conversation: unknown): Promise<number> => (await next.fetch(new Request("http://ovis/v1/panes/t1/chat", { method: "POST", body: JSON.stringify({ conversation, said: "" }) })))!.status;
+  expect([await ask(null), await ask(""), await ask(undefined)]).toEqual([200, 400, 400]);
+  expect(asked).toEqual([["t1", null, "", { program: undefined }]]);
+});
