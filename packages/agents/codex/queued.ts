@@ -49,11 +49,12 @@ function queue(screen: Screen, count: number): Queue | null {
     const menu = body.slice(first), marked = menu.flatMap((line, i) => /^ *› \d+\. /.test(line) ? [i] : []);
     const rows = numbered(menu.map(line => line.replace("›", " "))), cursor = rows?.findIndex(row => row.at === marked[0]) ?? -1;
     const text = joined(body.slice(0, first));
-    if (!rows || rows.length < 2 || marked.length !== 1 || cursor < 0 || !text) return null;
-    return { cursor, write: rows.length - 1, answer: [rows.at(-1)!.label, ...rows.at(-1)!.more], asked: {
+    if (rows && rows.length > 1 && marked.length === 1 && cursor >= 0 && text) return { cursor, write: rows.length - 1, answer: [rows.at(-1)!.label, ...rows.at(-1)!.more], asked: {
       text, about: null, ...place, many: false, write: true,
       options: rows.slice(0, -1).map((row, i) => ({ id: String(i + 1), label: joined([row.label, ...row.more]), detail: null })),
     } };
+    // an answer in words may begin with a number too; choices that are only half drawn are none
+    if (marked.length > 1 || (rows?.length !== 1 && (marked.length > 0 || EMPTY.includes(rows?.at(-1)?.label ?? "")))) return null;
   }
   const parts = paragraphs(body), answer = parts.pop(), text = joined(parts.flat());
   if (!text || !answer?.length) return null;
@@ -68,6 +69,8 @@ export function queuedPress(screen: Screen, { options, text }: Choice, count = 0
   const { asked, key, cursor, write, answer } = on, state = JSON.stringify([cursor, answer]);
   if (key) return !text && options.length === 1 && options[0] === asked.options[0]!.id ? { at: key, key, last: true } : null;
   if (text && Array.from(text).some(char => { const code = char.codePointAt(0)!; return code < 32 && code !== 10 || code >= 127 && code <= 159; })) return null;
+  // the line says the same while it is empty, so nothing could tell whether these words have arrived
+  if (text && EMPTY.includes(text.replace(/\s+/g, " ").trim())) return null;
   const row = text ? write : asked.options.findIndex(option => option.id === options[0]);
   if (row < 0 || options.length !== (text ? 0 : 1)) return null;
   const isEmpty = EMPTY.includes(joined(answer)), isOurs = Boolean(text) && showsText(answer, text!);

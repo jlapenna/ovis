@@ -132,3 +132,26 @@ it("offers and answers a free-form queued question with no choices", async () =>
     expect(f.typed).toEqual([{ text: "the photo page" }, { key: "enter" }]);
   });
 });
+
+it("takes an answer that begins with a number for words where there are no choices, and menus that are half drawn for none (#8954)", async () => {
+  const free = (words: string): string => open.replace(/  › 1\.[^]*?\n \n  enter/, () => `  ${words.replaceAll("\n", "\n  ")}\n \n  enter`), question = codex.question!(free("Type your answer"));
+  await inNoTime(async () => {
+    for (const words of ["1. Bakery", "› 1. Bakery", "1. Bakery\n2. Florist"]) {
+      const text = words.replace("› ", ""), shown = [free("Type your answer"), free(words), idle], f = pane("codex", after => shown[after] ?? idle, () => ({ status: "working" }));
+      expect(codex.question!(free(words))).toEqual(question);
+      expect(await f.answer(text)).toBe("delivered");
+      expect(f.typed).toEqual([{ text }, { key: "enter" }]);
+    }
+  });
+  for (const half of [open.replace("› 1.", "  1."), open.replace("    2.", "  › 2."), open.replace("    2.", "    4.")]) expect(codex.question!(half)).toBeFalsy();
+});
+
+it("never sends the words that an empty line shows by itself, as nothing tells whether they have arrived (#8954)", async () => {
+  await inNoTime(async () => {
+    for (const text of ["Other", " Other ", "Other (write an answer)", "Type your answer"]) for (const screen of [open, picked(3), picked(3, text.trim())]) {
+      const f = pane("codex", () => screen, () => ({ status: "working" }));
+      expect(await f.answer(text)).not.toBe("delivered");
+      expect(f.typed).toEqual([]);
+    }
+  });
+});
