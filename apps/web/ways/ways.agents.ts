@@ -5,7 +5,7 @@ import type { Pane, Pc, Workspace } from "../../../packages/wire/v1.ts";
 import type { Way } from "./run.ts";
 import type { ScriptedPc } from "./server.ts";
 import { talk } from "./shop.ts";
-import { come, entry, menuOf, rest, row } from "./ways.menus.ts";
+import { come, entry, menuOf, rest, row, without } from "./ways.menus.ts";
 import { box, enters, gone, picks, ringsOf, see, tap, until, type Ways } from "./ways.ts";
 
 const DESK = { size: { width: 1300, height: 900 }, device: { platform: "Linux x86_64", touch: 0 } };
@@ -1348,6 +1348,35 @@ export const AGENT_WAYS: Ways = {
     await page.getByRole("button", { name: "Start", exact: true }).click();
     await until(() => mini.layouts.length > had);
     equal((mini.layouts.at(-1) as { workspace?: string }).workspace, "cli");
+  } },
+
+  "a new workspace that somebody begins on another PC stays with that one when the PC the form was opened for is gone, and goes to no other one by itself": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const form = page.getByRole("dialog"), on = form.getByRole("group", { name: "PC", exact: true }), folder = form.getByRole("textbox", { name: "Directory", exact: true });
+    await open("/pc/hatch/new");
+    await on.getByRole("button", { name: "맥미니", exact: true }).click();
+    await folder.fill("/home/me/work/web");
+    without(pc, "hatch");
+    await until(async () => await on.getByRole("button", { name: "호스트해치", exact: true }).count() === 0);
+    await Bun.sleep(300);
+    equal(await folder.inputValue(), "/home/me/work/web");
+    await open("/pc/mini/new");
+    await see(folder);
+    without(pc, "mini");
+    await see(page.getByText("This link's PC is not set up here."));
+  } },
+
+  "an agent of a worktree that is pinned can have a new one beside it also in a row of several PCs": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    const mini = pcs.get("mini")!, shared = page.locator(".workspace", { hasText: "brave-valley" });
+    mini.put({ ...mini.entities.get("workspace:docs") as Workspace, name: "brave-valley" });
+    pc.put({ ...pc.entities.get("pc") as Pc, pins: [{ kind: "workspace", id: "stock" }] });
+    await planted(page, true);
+    await open("/pane/export");
+    await together(page);
+    await page.keyboard.press("Escape");
+    await see(shared.locator("ul a", { hasText: "안내서" }));
+    ok((await menuOf(page, shared.locator("ul a", { hasText: "재고 세기" }))).includes("New tab with agent…"));
   } },
 
   "work that goes on on another PC stays that of its workspace, also where the PC that has it starts anew and gives the id to another": { ...DESK, async walk({ page, pc, pcs, open }) {

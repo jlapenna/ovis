@@ -175,7 +175,7 @@ function Beginning({ pcs, at, outbox, open, decided, setBusy, setTitle }: Screen
     {offered.map((one) => <button key={one.address} type="button" {...use("new_pc")} aria-pressed={one === pc} disabled={!can(one)} className={`${CHOICE} rounded-md disabled:opacity-50`} onClick={() => choose(one)}>{one.name || one.address}{says(one) && <span className="text-xs text-dim">{one.connection === "update" ? t.updateOvis : t.connection[one.connection]}</span>}</button>)}
   </div></Field>;
   // nor is another one offered in its place, but whoever chose another one is there
-  if ((link || at["pc"]) && !(moved && pc && source) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
+  if ((link || at["pc"]) && !(pc && (moved ? source : chose.current)) && ownOf(pcs).seen !== null && !pcs.some((one) => one.address === at["pc"])) return <p className="px-5 pt-2 pb-6 text-dim" role="status">{t.noPc}</p>;
   // An earlier bookmark may name a PC that cannot open this form yet. Leave the choice of PC in reach.
   if (SERVED && pc?.connection === "update" && pc.address && at["workspace"] === undefined) {
     return <div className="px-5 pt-2 pb-6">{choice}{away && <div className="pt-2 text-dim"><p>{away.troubleOf(pc)}</p><away.Older pc={pc} /></div>}</div>;

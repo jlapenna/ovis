@@ -150,8 +150,8 @@ export function ListMenu({ pcs, list, drafts, chosen, searching, tree, write, on
     const ofTab: Choice[] = tab ? [
       ...pane.agent ? besideOf(pcs, `${pc.address}|${pane.id}`) : [],
       ...toWorkspace(pc, layout, workspace, tab, pane.title),
-      // the row of a worktree leaves that to its tabs
-      ...kind === "agent" || branch ? [{ icon: Bot, label: t.newAgentTab, uses: "tab_new_agent" as const, href: linkToNew(pc, workspace.id) }] : [],
+      // the row of a worktree leaves that to its tabs, but for one that is pinned and so stands by itself
+      ...kind === "agent" || branch || pins.some((one) => one.kind === "workspace" && one.id === workspace.id) ? [{ icon: Bot, label: t.newAgentTab, uses: "tab_new_agent" as const, href: linkToNew(pc, workspace.id) }] : [],
       { icon: Pencil, label: t.renameTab, uses: "tab_rename", act: () => rename(tab) },
       { id: "close tab", icon: X, label: panes > 1 ? words.closePanes(panes) : t.closeTab, uses: "tab_close", ends: true, act: () => layout.close(tab) },
     ] : [];
