@@ -54,6 +54,8 @@ export class List {
   #askedAt = 0;
   /** By pane and mark, what those are that the runtime calls blocked and that ask nothing. */
   #instead = new Map<string, Status>();
+  /** The agents that go on while they ask, each with how many questions. */
+  #alongside = new Map<string, number>();
   readonly #repos: Repos;
   /** The workspaces that are told with the repository they worked in before. */
   #unplaced: ReadonlySet<string> = new Set();
@@ -252,6 +254,8 @@ export class List {
       const look = await ((before ? !before.options.length : status !== "blocked") ? this.questions.look(id) : this.questions.settled(id, this.#instead.has(key(id)))).catch(() => void failed.add(id));
       const queued = look?.question?.away && look.agent?.asides?.(look.screen);
       if (queued) alongside.set(id, queued);
+      // what could not be read just now keeps nobody waiting who was not waiting before
+      else if (look === undefined && before && status !== "blocked" && this.#alongside.has(id)) alongside.set(id, this.#alongside.get(id)!);
       // it waits for nobody meanwhile, and has not finished
       const now = look === undefined ? this.#instead.get(key(id)) : stopped.has(id) ? "unknown" : look && !look.question && (look.state.otherwise || look.state.status === "working") ? look.state.status : undefined;
       if (now && (status === "blocked" || (stopped.has(id) && (status === "idle" || status === "done")))) instead.set(key(id), now);
@@ -266,6 +270,7 @@ export class List {
     this.#asking = new Map(asking.flatMap(([id, question]) => question ? [[id, question] as const] : []));
     this.#askedAt = Date.now();
     this.#instead = instead;
+    this.#alongside = alongside;
     for (const id of this.#asking.keys()) resting.delete(id);
     this.#resting = resting;
     return panes.map((pane) => {

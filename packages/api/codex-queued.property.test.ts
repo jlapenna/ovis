@@ -1,7 +1,10 @@
 import { expect, it } from "bun:test";
-import { readFileSync } from "node:fs";
+import { readFileSync, rmSync } from "node:fs";
+import { dirname } from "node:path";
 import { fc } from "../protocol/property.test-helpers.ts";
 import { codex } from "../agents/codex/agent.ts";
+import { collieFolder } from "./collie.fixture.ts";
+import { Collies } from "./collie.ts";
 import { inNoTime, pane } from "./talk.fixture.ts";
 import { List } from "./list.ts";
 import type { Runtime } from "./runtime.ts";
@@ -29,17 +32,24 @@ it("queued Codex questions expose an opener for every count and safe native shor
 });
 
 it("publishes the question entity while Codex is still working, then removes it when the queue disappears", async () => {
-  let screen = collapsed;
+  let screen = collapsed, fails = false;
   const none = (): never => { throw new Error("Only reads"); };
   const runtime: Runtime = {
     kind: "herdr", read: async () => ({ version: "1", workspaces: [], tabs: [], panes: [{ kind: "pane", id: "p", agent: { id: "codex", name: "Codex" }, status: "working", given: null, titled: "Test", terminal: "1", folder: "/none" }], marks: new Map([["p", "1"]]) }),
-    state: async () => ({ agent: "codex", status: "working", mark: "1", since: null }), screen: async () => screen,
+    state: async () => ({ agent: "codex", status: "working", mark: "1", since: null }), screen: async () => { if (fails) throw new Error("The runtime is slow"); return screen; },
     running: async () => ({ folder: "/none", session: null, processes: [{ pid: 2 ** 30, argv: ["codex"] }] }),
     history: async () => "", type: none, open: none, change: none, watched: none, seen: none,
   };
-  const list = new List(runtime, "desk");
+  const list = new List(runtime, "desk"), stands = { entities: expect.arrayContaining([expect.objectContaining({ kind: "question", pane: "p", away: true }), expect.objectContaining({ kind: "pane", id: "p", status: "working", asks: 1 })]) };
   await list.refresh();
-  expect(list.all()).toMatchObject({ entities: expect.arrayContaining([expect.objectContaining({ kind: "question", pane: "p", away: true }), expect.objectContaining({ kind: "pane", id: "p", status: "working" })]) });
+  expect(list.all()).toMatchObject(stands);
+  // a screen that cannot be read for a moment does not make it wait, however often
+  fails = true;
+  for (let reads = 0; reads < 2; reads++) {
+    await list.refresh();
+    expect(list.all()).toMatchObject(stands);
+  }
+  fails = false;
   screen = idle;
   await list.refresh();
   expect(list.all()).toMatchObject({ entities: expect.not.arrayContaining([expect.objectContaining({ kind: "question" })]) });
@@ -74,6 +84,43 @@ it("does not overwrite another answer or send Enter after the queued question cl
     expect(f.typed).toEqual([{ text: "my own answer" }]);
     expect(codex.press!(picked(3, "somebody else's draft"), { options: [], text: "my own answer" })).toBeNull();
   });
+});
+
+it("leaves an answer that somebody writes in the terminal alone, whatever is chosen or written in Chat (#8954)", () => {
+  fc.assert(fc.property(fc.stringMatching(/^[a-z]{3,12}( [a-z]{3,12}){0,2}$/), fc.integer({ min: 1, max: 3 }), fc.constantFrom("1", "2"), (draft, at, option) => {
+    const screen = picked(at, draft);
+    expect(codex.question!(screen)).toMatchObject({ write: true });
+    expect(codex.press!(screen, { options: [option], text: null })).toBeNull();
+    expect(codex.press!(screen, { options: [], text: `${draft} and more` })).toBeNull();
+    expect(codex.press!(picked(at), { options: [option], text: null })).not.toBeNull();
+  }), { examples: [["somebody else", 3, "2"]] });
+});
+
+it("offers the opener of now once the count or the shortcut is another one, though the runtime tells of no change (#8954)", async () => {
+  await fc.assert(fc.asyncProperty(fc.integer({ min: 2, max: 32 }), fc.constantFrom(["shift+←", "shift+left"], ["alt+↑", "alt+up"]), async (count, [hint, key]) => {
+    let screen = collapsed;
+    const f = pane("codex", () => screen, () => ({ status: "working" })), before = await f.asked();
+    expect(await f.asked()).toBe(before);
+    screen = collapsed.replace("1 question", `${count} questions`).replace("shift+←", hint!);
+    const { question } = (await f.questions.look("p"))!;
+    expect(question).toMatchObject({ options: [{ id: `open-${count}-${key}` }] });
+    expect(question!.id).not.toBe(before);
+    expect(codex.press!(screen, { options: [question!.options[0]!.id], text: null })).toMatchObject({ key });
+  }), { examples: [[2, ["shift+←", "shift+left"]]] });
+});
+
+it("takes a message beside a collapsed queue where Collie is turned on, as where it is not (#8954)", async () => {
+  const f = pane("codex", () => collapsed, () => ({ status: "working" })), program = collieFolder(), collies = new Collies(f.runtime, program.place);
+  try {
+    for (const input of [false, true]) for (const questions of [collies.questions, f.questions]) {
+      const found = input ? null : expect.objectContaining({ away: true });
+      expect((await questions.look("p", input))!.question).toEqual(found);
+      expect((await questions.settled("p", false, input))!.question).toEqual(found);
+    }
+  } finally {
+    await collies.stop();
+    rmSync(dirname(program.home), { recursive: true });
+  }
 });
 
 it("offers and answers a free-form queued question with no choices", async () => {

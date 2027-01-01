@@ -4,6 +4,8 @@ import { cells, joined, linesOf, numbered, paragraphs, placed, showsText } from 
 const HEADER = "• Queued follow-up inputs";
 const OPEN = /^enter submit\s+(?:ctrl\+\]|\^\]) skip\s+\S+ main prompt(?:\s+\S+ next question)?$/;
 const ROW = /^ *›? *\d+\. /;
+/** What stands in the line for own words until somebody writes there. */
+const EMPTY = ["Other", "Other (write an answer)", "Type your answer"];
 interface Queue { asked: Asked; key?: string; cursor: number; write: number; answer: string[] }
 
 /** Only the single shortcut Codex advertises, never Enter, a plain letter or a sequence. */
@@ -68,8 +70,10 @@ export function queuedPress(screen: Screen, { options, text }: Choice, count = 0
   if (text && Array.from(text).some(char => { const code = char.codePointAt(0)!; return code < 32 && code !== 10 || code >= 127 && code <= 159; })) return null;
   const row = text ? write : asked.options.findIndex(option => option.id === options[0]);
   if (row < 0 || options.length !== (text ? 0 : 1)) return null;
+  const isEmpty = EMPTY.includes(joined(answer)), isOurs = Boolean(text) && showsText(answer, text!);
+  // somebody writes an answer there: neither a choice nor other words go past it
+  if (!isEmpty && !isOurs) return null;
   if (row !== cursor) return { at: state, key: row > cursor ? "down" : "up" };
-  if (text && !showsText(answer, text)) return ["Other", "Other (write an answer)", "Type your answer"].includes(joined(answer))
-    ? { at: state, text } : null;
+  if (text && !isOurs) return { at: state, text };
   return { at: state, key: "enter", last: true };
 }
