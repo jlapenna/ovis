@@ -45,10 +45,15 @@ Xcode's own local upload needs no key.
 ### From GitHub Actions (no Mac required)
 
 With `STORE_RELEASE_IOS` on, the Release run calls this workflow for its tag once the shell is attached, with
-`submit_for_review` on: nothing is left to do by hand but answer App Review. By hand, run **Actions → iOS TestFlight →
-Run workflow** on `main` (or via `gh`):
+`submit_for_review` on: what is left by hand is to answer App Review. The run writes What's New and nothing else of the
+page. Where the description, the pictures (section 4) or the notes for App Review (section 7) have changed, run
+**Actions → Store pages → Run workflow** on `main` before the release: it writes them from this folder on the
+version being prepared, or on a new one, which the run then uses (`scripts/store-pages.ts`). By hand, run **Actions →
+iOS TestFlight → Run workflow** on `main` (or via `gh`):
 
 ```bash
+gh workflow run store-pages.yml --ref main -f store=ios -f check=true                       # what differs on the page
+gh workflow run store-pages.yml --ref main -f store=ios                                     # write it
 gh workflow run ios-testflight.yml --ref main -f tag=v0.5.18                                # TestFlight only
 gh workflow run ios-testflight.yml --ref main -f tag=v0.5.18 -f submit_for_review=true      # and App Review
 ```
@@ -95,7 +100,9 @@ What App Store Connect has:
 
 | Version (build) | Built from | Where it went |
 |---|---|---|
-| 1.0.8 (17) | tag `v0.5.17` | approved, on sale since 2026-12-17 |
+| 1.0.10 (19) | tag `v0.6.0` | sent for review on 2027-01-01 |
+| 1.0.9 (18) | tag `v0.5.18` | approved, on sale since 2026-12-21 |
+| 1.0.8 (17) | tag `v0.5.17` | approved, on sale from 2026-12-17 until 1.0.9 |
 | 1.0.7 (16) | tag `v0.5.15` | internal TestFlight testing only |
 | 1.0.6 (15) | tag `v0.5.14` | internal TestFlight testing only |
 | 1.0.5 (14) | tag `v0.5.13` | internal TestFlight testing only |
@@ -137,9 +144,9 @@ testers need a short beta review.
 
 ## 4. Store listing (App Store Connect > the app > App Store > the iOS version's page)
 
-**Name** (30 at most): `Ovis for herdr`
+**Name** (30 at most): `Ovis: Coding Agent Remote`
 
-**Subtitle** (30 at most): `herdr agents on your phone`
+**Subtitle** (30 at most): `Watch and answer from anywhere`
 
 **Promotional text** (170 at most):
 
@@ -153,14 +160,20 @@ testers need a short beta review.
 >
 > How it works:
 > - Install Ovis on your PC (ovis.sh) and open it there.
-> - In the app, scan the pairing QR code from Settings > PCs & devices > Add a connection on the
->   PC, or type its address.
+> - In the app, scan the pairing QR code from Settings > PCs & devices > Connect on the PC, or type
+>   its address.
 > - The app connects only to your own PC: over Tailscale or your own network, or, once you turn it
 >   on on the PC, through the Ovis relay, end-to-end encrypted.
 >
-> Sign in with GitHub, Google or Apple, or start without an account. No ads, no tracking.
+> Sign in with GitHub, Google or Apple, or start without an account. No ads, no tracking. Anonymous
+> usage counts can be turned off in Settings.
+>
+> No PC yet? On the first screen, tap Address · Link and type demo to look around with made-up agents.
 >
 > Ovis is open source: https://github.com/ovis-sh/ovis
+
+**Store pages** (section 3) writes it from here: a text changed in App Store Connect is changed here too, or the next
+run puts this one back. The Korean page is in [ko.md](ko.md).
 
 **Keywords** (100 at most): `herdr,terminal,multiplexer,coding agent,ai agent,remote,developer,shell,cli,tailscale`
 
@@ -173,14 +186,15 @@ testers need a short beta review.
 | Copyright | `2026 devswha` |
 | Price | Free |
 
-**Screenshots** (in `apps/mobile/store/ios/`, from the iOS simulator: the connect screen and the
-bundled demo, no real PC). The connect screens in them predate the hosted Connect a PC screen and its
-look: take them again from a current build before the next upload.
+**Screenshots** (in `apps/mobile/store/ios/`, no real PC in them): the screens of 0.6, taken in the iOS
+simulator on 2026-12-31 from a build of main at `37c7532d`. 1 is the first screen, Connect a PC; 2 a chat of
+the bundled demo, with a finished answer, the file it changed and the agent's question; 3 the demo's list of
+workspaces and agents, which the iPad shows beside the chat. The bar with Demo and Exit is the demo's own.
 
 | Display | Files | Size | Simulator |
 |---|---|---|---|
-| iPhone 6.9" | `iphone-1-connect.png`, `iphone-2-chat.png`, `iphone-3-workspaces.png` | 1320 x 2868 | iPhone 18 Pro Max, iOS 27 |
-| iPad 13" | `ipad-1-connect.png`, `ipad-2-chat.png` | 2064 x 2752 | iPad Pro 13-inch (M5), iOS 27 |
+| iPhone 6.9" | `iphone-1-connect.png`, `iphone-2-chat.png`, `iphone-3-workspaces.png` | 1320 x 2868 | iPhone 18 Pro Max, iOS 27.3 |
+| iPad 13" | `ipad-1-connect.png`, `ipad-2-chat.png` | 2064 x 2752 | iPad Pro 13-inch (M5), iPadOS 27.3, set to Full Screen Apps |
 
 App Store Connect scales these down for the smaller displays it asks about. All are RGB PNGs
 without transparency, with the status bar set to 9:41.
@@ -221,8 +235,8 @@ device's tokens and the push subscription it registered; for each PC added, its 
 public key; and, for a join or link-page request, the device's name and public key and the country
 and city Cloudflare saw it come from, deleted within about a day, so an approval can show roughly
 where it came from (`https://ovis.sh/privacy/#account` lists it all). The device and PC names the user types and the system a device reports (such as iOS or Linux) are
-labels for the approval card, not personal info or a device identifier, so they add no data type. Delete account (Devices >
-Account) erases it at once, as App Review asks of an app that lets people make an account.
+labels for the approval card, not personal info or a device identifier, so they add no data type. Delete account (first screen >
+Manage account) erases it at once, as App Review asks of an app that lets people make an account.
 
 Get Started > *Do you or your third-party partners collect data from this app?* **Yes, we collect
 data from this app.** Then declare:
@@ -267,20 +281,19 @@ refuse addresses that are not an Ovis server, which is an app change, not a form
 > watch and control their coding agents and terminals (https://ovis.sh). The app connects only
 > to the user's own computer, directly or through the end-to-end encrypted Ovis relay that
 > computer turns on. Signing in is optional. To review the whole app without a computer: on the
-> first screen, Connect a PC, tap the Tailscale tab, type demo in the address field and tap Connect. With
-> no internet the app shows its own screen instead ("Can't connect to the internet"): type demo in
-> its address field and tap Connect. Either way it runs the full
-> interface with made-up agents and terminals, entirely on the phone. "Scan QR code" uses the camera only to read the
-> pairing code a computer shows.
+> first screen, Connect a PC, tap Address · Link (the last button), type demo in the field "Link or
+> address of a PC" and tap Connect. This opens the full interface with made-up agents and terminals,
+> entirely on the phone. It needs no internet: without it the steps are the same. Exit, at the top,
+> leaves it. "Scan QR" uses the camera only to read the pairing code a computer shows.
 
 ## 8. Guideline 4.2
 
 Apple may ask about guideline 4.2 (an app that is "mostly a website"). The first screen, Connect a PC,
-is the hosted page at `app.ovis.sh`, the one a browser shows too, so the answer is what the app does
-natively that no website can:
+is the page of `app.ovis.sh`, the one a browser shows too, though the app carries it and opens it with no
+internet. So the answer is what the app does natively that no website can:
 
-- its own connect screen for when there is no internet, carried in the app: open a PC by its address,
-  scan its QR code, and list, open, forget and manage the PCs this phone saved;
+- a connect screen of its own, which stands in where the first screen does not open: open a PC by its
+  address, scan its QR code, and list, open, forget and manage the PCs this phone saved;
 - an SSH client: it adds a PC over SSH from the phone, checks and pins its host key, and keeps the
   phone's own SSH key on the device (the setup, Manage and removal screens are the app's);
 - the QR scanner (the camera reads a PC's pairing code);
@@ -295,7 +308,7 @@ natively that no website can:
 - CI raises the patch of `MARKETING_VERSION` past App Store Connect's and picks the build number itself; raise
   the major or minor in the project by hand. Both are project build settings, so the app and its extension keep
   one version. Archiving locally in Xcode, which picks neither, raise `CURRENT_PROJECT_VERSION` first, and
-  `MARKETING_VERSION` too once its version is on the App Store or in review (1.0.8 is live: archive 1.0.9).
+  `MARKETING_VERSION` too once its version is on the App Store or in review (1.0.9 is live: archive 1.0.10).
 - While the repository variable `STORE_RELEASE_IOS` is `on`, the Release run uploads and submits it (section 3).
   Otherwise: run the workflow with `-f submit_for_review=true`, or archive and upload as in section 3, try the
   build in TestFlight on a phone, then select it on the version page > Add for Review > Submit.

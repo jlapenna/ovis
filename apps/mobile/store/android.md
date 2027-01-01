@@ -79,12 +79,18 @@ releases it on Google Play. Create the GitHub environment `android-release`, res
   `ANDROID_UPLOAD_KEY_ALIAS`, `ANDROID_UPLOAD_KEY_PASSWORD`
 - `ANDROID_GOOGLE_SERVICES_JSON` (the `google-services.json` for push)
 - `PLAY_SERVICE_ACCOUNT_JSON`: the JSON key of a Google Cloud service account invited in Play Console (Users and
-  permissions) with release rights for this app
+  permissions) with two permissions for this app: **Release to production, exclude devices, and use Play App Signing**,
+  and **Manage store presence**, without which **Store pages** can read the page and not change it
 
 With the repository variable `STORE_RELEASE_ANDROID` set to `on`, every Release run calls it for its tag once the
-shell is attached, on the production track. By hand:
+shell is attached, on the production track. It writes the release notes and nothing else. Where the name, the
+descriptions or the phone pictures (section 3) have changed, run **Actions → Store pages → Run workflow** on `main`: it
+writes them from this folder and sends them for review, together with what is in review (`scripts/store-pages.ts`).
+The answers of section 4, App access among them, have no API: put a changed one into Play Console. By hand:
 
 ```bash
+gh workflow run store-pages.yml --ref main -f store=android -f check=true      # what differs on the page
+gh workflow run store-pages.yml --ref main -f store=android                    # write it
 gh workflow run android-play.yml --ref main -f tag=v0.5.17                     # internal testing
 gh workflow run android-play.yml --ref main -f tag=v0.5.17 -f track=production
 ```
@@ -129,7 +135,9 @@ What Google Play has:
 
 | Version (versionCode) | Built from | Where it went |
 |---|---|---|
-| 1.0.14 (22) | tag `v0.5.17` | live on Google Play since 2026-12-17 (production, every country) |
+| 1.0.16 (24) | tag `v0.6.0` | live on Google Play since 2027-01-01 (production, every country) |
+| 1.0.15 (23) | tag `v0.5.18` | live on Google Play from 2026-12-22 until 1.0.16 |
+| 1.0.14 (22) | tag `v0.5.17` | live on Google Play from 2026-12-17 until 1.0.15 |
 | 1.0.13 (21) | tag `v0.5.16` | internal testing |
 | 1.0.12 (20) | tag `v0.5.15` | internal testing |
 | 1.0.11 (19) | tag `v0.5.14` | internal testing |
@@ -144,28 +152,38 @@ What Google Play has:
 
 Grow users > Store presence > Main store listing. Default language: English (United States).
 
+The texts are the store's own, and **Store pages** ([section 2](#from-github-actions)) writes them from here: a text
+changed in Play Console is changed here too, or the next run puts this one back. The Korean page is in [ko.md](ko.md).
+
 **App name** (30 at most): `Ovis for herdr`
 
 **Short description** (80 at most):
 
-> Your herdr coding agents and terminals, on your phone.
+> Read and answer the Claude Code and Codex agents on your PC from your phone.
 
 **Full description:**
 
-> Ovis puts the herdr terminal multiplexer on your phone. See every coding agent running on your
-> PC, such as Claude Code or Codex, read its conversation, answer its questions and type into its
-> terminal.
+> Ovis is the phone app for herdr, the terminal multiplexer for coding agents.
 >
-> How it works:
-> - Install Ovis on your PC (ovis.sh) and open it there.
-> - In the app, scan the pairing QR code from Settings > PCs & devices > Add a connection on the
->   PC, or type its address.
-> - The app connects only to your own PC: over Tailscale or your own network, or, once you turn it
->   on on the PC, through the Ovis relay, end-to-end encrypted.
+> Leave Claude Code, Codex and your other agents working on your computer, and keep up with them from your
+> phone: read what they did, approve what they ask, answer their questions, and type into their terminal
+> when you need to.
 >
-> Sign in with GitHub, Google or Apple, or start without an account. No ads, no tracking.
+> • Every agent as a chat: the agent's own transcript, with code, diffs and tool calls folded neatly.
+> • Approvals and questions as cards: answer "Allow command?" or a multiple-choice question with one tap.
+> • The live terminal, one tap away, with a key bar for Esc, Tab, Ctrl and arrows.
+> • Every workspace and pane of your herdr session, as on your PC.
+> • Pair once with a QR code. No account needed.
 >
-> Ovis is open source: https://github.com/ovis-sh/ovis
+> Your code stays on your PC. Ovis connects only to the computers you add: over your own network such as
+> Tailscale or your Wi-Fi, or, once you turn it on on the PC, through the end-to-end encrypted Ovis relay.
+> The app has no ads and no tracking. Anonymous usage counts can be turned off in Settings.
+>
+> What you need: a computer running Ovis, which is free and open source: the desktop app for Mac, Windows
+> and Linux, or a one-line install. See https://ovis.sh for setup.
+>
+> No PC yet? On the first screen, tap Address · Link and type demo to look around with made-up agents.
+> Nothing leaves your phone.
 
 **Graphics** (in `apps/mobile/store/android/`):
 
@@ -173,11 +191,12 @@ Grow users > Store presence > Main store listing. Default language: English (Uni
 |---|---|---|
 | App icon | `icon-512.png` | 512 x 512 PNG |
 | Feature graphic | `feature-graphic.png` | 1024 x 500, no transparency |
-| Phone screenshots | `screenshots/phone-*.png` | 2 to 8, 1080 x 1920 here (9:16) |
+| Phone screenshots | `screenshots/phone-*.png`, in Korean `screenshots/ko-KR/phone-*.png` | 2 to 8, 1080 x 1920 here (9:16) |
 
-The screenshots are the app's own connect screen and its bundled demo, taken in an Android 16
-emulator; no real PC or session is in them. The connect screens in them predate the hosted Connect a PC
-screen and its look: take them again from a current build before the next upload.
+The screenshots show the screens of 0.6, taken in an Android 16 emulator on 2026-12-31 from a build of main
+at `37c7532d`, the Korean ones on 2027-01-01 with the pages of `v0.6.0`; no real PC or session is in them. 1 is a
+chat of the bundled demo, with a finished answer, the file it changed and the agent's question; 2 the demo's list
+of workspaces and agents; 3 the first screen, Connect a PC. The bar with Demo and Exit is the demo's own.
 
 **Store settings:** category Tools; contact email: yours (Play shows it publicly); website
 `https://ovis.sh`; privacy policy `https://ovis.sh/privacy/`.
@@ -187,7 +206,7 @@ screen and its look: take them again from a current build before the next upload
 | Section | Answer |
 |---|---|
 | Privacy policy | `https://ovis.sh/privacy/` |
-| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap the SSH tab, then Add by address, type demo and tap Connect (offline: type demo in the address field). The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address, the encrypted relay, or SSH; private keys stay on the phone). No paid content.* No login details. |
+| App access | "All or some functionality is restricted". Instructions (500 characters at most), to send with the next upload (the ones sent with 1.0.6 name a "Direct" tab that is gone): *On the first screen, Connect a PC, tap Address · Link (the last button), type demo in the field and tap Connect. Without internet the steps are the same. The offline demo runs the full app with sample agents and terminals: chat, approvals, terminal, workspaces, Settings. No login, payment, network, QR code or PC is needed. Signing in is optional. Live use pairs with the user's own computer running Ovis (QR code, address, the relay or SSH; private keys stay on the phone). No paid content.* No login details. |
 | Ads | No, the app has no ads |
 | Content rating | Category "All other app types" (utility). Every question No: no violence, sexual content, profanity, drugs, gambling; no user-to-user chat or sharing between users; no location sharing; no digital purchases. Expected rating: Everyone / PEGI 3 |
 | Target audience | 18 and over only (a developer tool; the privacy policy says it is not for children) |
@@ -243,7 +262,7 @@ accesses" that data, and Ovis shows it, so it does not apply. Three routes leave
   key; and, for a join or link-page request, the device's name and public key and the country and
   city Cloudflare saw it come from, deleted within about a day. The device and PC names the user
   types and the system a device reports (such as iOS or Linux) are labels for the approval card,
-  not personal info or a device identifier, so they add no data type. The app offers **Delete account** (Devices > Account), which erases them at
+  not personal info or a device identifier, so they add no data type. The app offers **Delete account** (first screen > Manage account), which erases them at
   once; `https://ovis.sh/privacy/#account` says how.
 - **To the developer's push relay, from the phone**: once alerts are turned on, the app registers
   its FCM push token with `push.ovis.sh` (`apps/push-relay/`), which keeps it to forward the PC's
@@ -256,7 +275,7 @@ Answers:
   address on a home network is allowed; over Tailscale, `https` and the Ovis relay it is
   encrypted; the usage counts go to the developer over `https`).
 - *Do you provide a way for users to request that their data is deleted?* **Yes**: Delete account
-  in the app (Devices > Account) erases the account and everything the account service keeps under
+  in the app (first screen > Manage account) erases the account and everything the account service keeps under
   it; the delete-account URL Play asks for is `https://ovis.sh/privacy/#account`. What goes to the
   PC is kept on the user's own computer, and the usage counts hold no account or contact to find
   a person by.
@@ -276,8 +295,8 @@ Answers:
 | Location > Approximate location | the country (two letters) the developer's receiver reads from the address the usage counts come from; once signed in, the country and city the developer's account service keeps with a join or link-page request for about a day, so an approval shows roughly where it came from; the address is never stored | optional (counts can be turned off; signing in is optional) | Analytics (counts); App functionality, Account management (account service) |
 | App info and performance > Diagnostics | connection traces the page reports to the PC for troubleshooting | required | Analytics |
 
-The composer's attachment picker takes any file (`apps/web/src/components/Composer.tsx`,
-`uploadPaneImage` in `apps/web/src/lib/api.ts`), so every file-like type above is listed as optional and
+The composer's attachment picker takes any file (`apps/web/client/composer.tsx`,
+`apps/web/client/upload.ts`), so every file-like type above is listed as optional and
 user-initiated: nothing is sent unless the user picks it. None of it is "shared": the PC is the
 user's own, and the developer's receiver, push relay, Ovis relay, account service (`account.ovis.sh`) and
 `app.ovis.sh` run on
@@ -316,10 +335,9 @@ phone's loopback. What Play's review needs to hear:
   Personal info > User IDs (collected, not shared, sent only to the user's own PC, required for
   the SSH way only). Add "the public key of the phone's SSH key, kept by the user's own PC" to
   the Device or other IDs row when this ships.
-- **App access**: the instructions (section 4) name SSH among the ways to pair and say the
-  private keys stay on the phone (the public key goes to the PC's `authorized_keys`); the demo
-  shows the same app without a PC (the field holds 500 characters, so there is no room for more).
-  Do not hand Google a login to a real machine.
+- **App access**: the instructions (section 4) name SSH among the ways to pair and say the private keys stay on the
+  phone (the public key goes to the PC's `authorized_keys`); the demo shows the same app without a PC. Do not hand
+  Google a login to a real machine.
 - **Policy**: an SSH client is allowed (Device and Network Abuse covers apps that interfere
   with other apps or networks, which this does not); the app reaches only the address the user
   types, on the port the user types.
