@@ -5,7 +5,7 @@ import type { PcView } from "../pc.ts";
 import { isOn } from "../pcs.ts";
 import { sameNamed } from "../same-named.ts";
 import { t } from "../words.ts";
-import { nameOf } from "../workspaces.ts";
+import { nameOf, workspaceAt } from "../workspaces.ts";
 import { keyOf, type Place, TREE } from "./rows.tsx";
 import type { Held, Member, Twig } from "./tree.tsx";
 export { stripTogether } from "../strip-together.ts";
@@ -32,7 +32,7 @@ function sharedLine(key: string, those: readonly [Member, ...Member[]], as: Held
   // the first agent of a workspace whose own row still stands is in what is hidden twice
   const opens = lastOf(each.flatMap(({ pc, workspace }) => allOf(pc, workspace)))!, hidden = twigs?.hidden.filter((place, at, all) => all.findIndex((other) => keyOf(other) === keyOf(place)) === at) ?? each.filter((one) => !shown.includes(one)).flatMap(({ pc, workspace }) => allOf(pc, workspace)).filter(({ pane }) => pane.agent);
   const here = twigs ? isLit(twigs.twigs) || twigs.twigs.some(isHere) : shown.some(isHere);
-  return <li key={`together|${key}`} ref={joins} data-together={key} className={`workspace ${those.some(({ pc }) => isOn(pc)) ? "" : "opacity-60"}`}>
+  return <li key={`together|${key}`} ref={joins} data-together={key} /* for the keys (steps.ts) */ data-several={JSON.stringify(each.map(({ pc, workspace }) => workspaceAt(pc, workspace)))} className={`workspace ${those.some(({ pc }) => isOn(pc)) ? "" : "opacity-60"}`}>
     <div className="group/row relative">
       {row(opens.pc, opens.workspace, [], "head", { hidden, here, folds: true }, { all: name })}
       {foldsAs(`together|${key}`, key, open, (twigs ? t.agentsOf : t.pcsOf)(name), 0)}

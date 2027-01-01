@@ -1039,10 +1039,10 @@ export const AGENT_WAYS: Ways = {
 
   "where workspaces of one name are combined, those in the background stand below all the others, and one that is open comes out": { ...DESK, async walk({ page, pc, pcs, open }) {
     named(pc, pcs);
-    // of the three of one name one is in the background, and so is one that only this PC has
-    const mini = pcs.get("mini")!, aside = (mini.entities.get("pc") as Pc).workspaces.map((id) => mini.entities.get(`workspace:${id}`) as Workspace).filter(({ panes }) => panes.length > 0);
-    for (const one of aside) mini.put({ ...one, background: true });
-    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarBackgroundWorkspaces: true })); });
+    // of the three of one name one is in the background
+    const mini = pcs.get("mini")!;
+    mini.put({ ...mini.entities.get("workspace:cli") as Workspace, background: true });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarBackgroundWorkspaces: true, shortcutOverrides: { "next-workspace": "ctrl+alt+j" } })); });
     await open("/pane/export");
     const rows = page.locator(".workspace", { hasText: "checkout-api" }), behind = page.locator('[data-use="list_background"]'), flag = page.locator('.workspace a[href^="/pc/mini/pane/flag"]');
     await until(async () => await page.locator(".pc").count() === 0 && await behind.count() === 1 && await rows.count() === 1);
@@ -1056,6 +1056,13 @@ export const AGENT_WAYS: Ways = {
     await open("/pc/mini/pane/flag");
     await see(rows.locator("ul a", { hasText: "맥미니" }).first());
     await until(async () => await page.locator(".pc").count() === 0 && await rows.count() === 1);
+    // from another one the keys go to what the folded row holds, and not to the one behind, though that was open last
+    await page.locator(".workspace a", { hasText: "docs" }).first().click();
+    await until(async () => page.url().includes("/pc/mini/pane/guide") && await flag.count() === 0);
+    await rows.getByRole("button", { name: /checkout-api$/ }).first().click();
+    await until(async () => await rows.locator("ul a").count() === 0);
+    await until(async () => { await page.keyboard.press("Control+Alt+j"); await Bun.sleep(100); return !page.url().includes("/pane/guide"); });
+    ok(!page.url().includes("/pc/mini/"), page.url());
   } },
 
   "where workspaces of one name are combined the folded strip has them as one project, and names no PC over them": { ...DESK, async walk({ page, pc, pcs, open }) {

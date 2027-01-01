@@ -42,7 +42,7 @@ export function Steps({ pcs, pc, workspace, pane, layout, place }: { pcs: readon
   const toWorkspace = (by: -1 | 1) => (): void => {
     const { pc, workspace } = from;
     const rows = withListNow(() => document.querySelector(".list") && [...document.querySelectorAll<HTMLElement>(".workspace")].map((row): Row => ({
-      name: row.dataset["together"], shows: [...row.querySelectorAll<HTMLElement>("[data-workspace], [data-row]")].map(({ dataset }) => dataset["workspace"] ?? paneIn(dataset["row"]!)),
+      several: row.dataset["several"] === undefined ? undefined : JSON.parse(row.dataset["several"]) as string[], shows: [...row.querySelectorAll<HTMLElement>("[data-workspace], [data-row]")].map(({ dataset }) => dataset["workspace"] ?? paneIn(dataset["row"]!)),
     })));
     const branchesOf = (one: PcView): Branch[] => pinnedFirst(treeOf(listedOf(one)), pinnedOn(pcs, one));
     const listed = shownOf(pcs);
