@@ -218,16 +218,16 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
   const stood = trees.map(({ pc, branches: there }) => {
     const as = tree && heldIn(pc, there), branches = standing(pc, there, as);
     // A selected workspace or one waiting for a reply must stay reachable.
-    const [main, behind] = settings.separateBackground && !word
+    const [main, behind]: readonly [readonly Branch[], readonly Branch[]] = settings.separateBackground && !word
       ? separateBackground(branches, (one) => allOf(pc, one).some((place) => keyOf(place) === chosen || statusOf(place) === "blocked"))
       : [branches, []];
     return { pc, as, branches, main, behind };
   });
   /** What stands in front, and below it what is in the background, which shows once somebody unfolds it. */
-  const inHalves = <One,>(of: string, main: readonly One[], behind: readonly One[], countOf: (those: readonly One[]) => number, draw: (those: readonly One[]) => ReactNode): ReactNode => {
-    const back = `background:${of}`, showBack = isOpen(back, false), count = countOf(behind);
+  const inHalves = <One,>(of: string, main: readonly One[], behind: readonly One[], rows: (those: readonly One[]) => number, draw: (those: readonly One[]) => ReactNode): ReactNode => {
+    const back = `background:${of}`, showBack = isOpen(back, false), count = rows(behind);
     return <>
-      {countOf(main) > 0 && draw(main)}
+      {rows(main) > 0 && draw(main)}
       {count > 0 && <button type="button" {...use("list_background")} className={`${ROW} min-h-8 w-full text-dim hover:bg-row-hover touch:min-h-11`} aria-expanded={showBack} onClick={() => fold(back, !showBack)}>
         {showBack ? <ChevronDown size={14} /> : <ChevronRight size={14} />}{t.background} <small>{count}</small>
       </button>}
@@ -270,7 +270,7 @@ export function List({ pcs: all, stand, outbox, drafts, read, chosen, front, cov
       <div ref={part} {...tree && over} hidden={isCollies} className="flex min-h-0 flex-1 basis-0 flex-col not-has-[li]:flex-none!" style={height && agents && tree !== "alone" ? { flex: `0 1 ${height}px` } : undefined}>
         <div className={`scrolls min-h-0 flex-1 pb-2 pl-2 ${tree && held ? "[overflow-anchor:none]" : ""}`}>
           {word && nothing && !pcs.some(holds) && pcs.some(({ seen }) => seen !== null) && <p className="p-2 text-dim">{t.nothingFound}</p>}
-          {shared && inHalves("together", stood.map(({ main, ...one }) => ({ ...one, branches: main })), stood.map(({ behind, ...one }) => ({ ...one, branches: behind })), (those) => shared.rowsOf(those, isPinnedIn).length,
+          {shared && inHalves("together", stood.map(({ pc, as, main }) => ({ pc, as, branches: main })), stood.map(({ pc, as, behind }) => ({ pc, as, branches: behind })), (those) => shared.rowsOf(those, isPinnedIn).length,
             (those) => shared.sharedRows(those, isPinnedIn, { isRowOpen, chosen, allOf, lastOf, isLit, row, foldsAs, twigsUnder, line, twigsOf: (those, as, key) => tree && twigsIn(those, as, key) }))}
           {/* together, a PC stands by itself only to say what is the matter with it, or for the pages it holds */}
           {(together ? stood.filter(({ pc }) => isAway(all, pc) || pcOf(pc)?.problem || holds(pc)).map((one) => ({ ...one, branches: [], main: [], behind: [] })) : stood).map(({ pc, as, branches, main, behind }) => {

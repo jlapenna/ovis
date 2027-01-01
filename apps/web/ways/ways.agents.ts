@@ -1037,6 +1037,27 @@ export const AGENT_WAYS: Ways = {
     equal(await page.locator(".pc").count(), 3);
   } },
 
+  "where workspaces of one name are combined, those in the background stand below all the others, and one that is open comes out": { ...DESK, async walk({ page, pc, pcs, open }) {
+    named(pc, pcs);
+    // of the three of one name one is in the background, and so is one that only this PC has
+    const mini = pcs.get("mini")!, aside = (mini.entities.get("pc") as Pc).workspaces.map((id) => mini.entities.get(`workspace:${id}`) as Workspace).filter(({ panes }) => panes.length > 0);
+    for (const one of aside) mini.put({ ...one, background: true });
+    await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:settings", JSON.stringify({ sidebarBackgroundWorkspaces: true })); });
+    await open("/pane/export");
+    const rows = page.locator(".workspace", { hasText: "checkout-api" }), behind = page.locator('[data-use="list_background"]'), flag = page.locator('.workspace a[href^="/pc/mini/pane/flag"]');
+    await until(async () => await page.locator(".pc").count() === 0 && await behind.count() === 1 && await rows.count() === 1);
+    await gone(flag);
+    await behind.click();
+    await see(flag.first());
+    await until(async () => await rows.count() === 2);
+    await behind.click();
+    await gone(flag);
+    // what is open stays in sight, in the one row of its name
+    await open("/pc/mini/pane/flag");
+    await see(rows.locator("ul a", { hasText: "맥미니" }).first());
+    await until(async () => await page.locator(".pc").count() === 0 && await rows.count() === 1);
+  } },
+
   "where workspaces of one name are combined the folded strip has them as one project, and names no PC over them": { ...DESK, async walk({ page, pc, pcs, open }) {
     named(pc, pcs);
     await page.addInitScript(() => { localStorage.setItem("ovis:next-together", "true"); localStorage.setItem("ovis:next-list-folded", "1"); });
