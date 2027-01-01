@@ -13079,6 +13079,11 @@ Press <kbd>Ctrl</kbd> + <kbd>C</kbd> to stop it.
     await see(page.frameLocator("iframe").getByRole("heading", { name: "Docs" }));
     equal(await page.locator("iframe").getAttribute("src"), "https://example.com/docs");
     await until(async () => await line.count() === 0);
+    // and a session of Ovis is no page to stand beside another one: its address leads to the session
+    opens("http://localhost:7317/pane/pay");
+    await see(line);
+    await page.getByRole("link", { name: "localhost:7317/pane/pay", exact: true }).click();
+    await until(() => new URL(page.url()).pathname === "/pane/pay");
     pc.change("export", { page: undefined });
   } },
 
