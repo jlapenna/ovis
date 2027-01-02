@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fc } from "../../../packages/protocol/property.test-helpers.ts";
 import { codexAnswer, codexCard, supportsCodexServer } from "./codex-server-wire.ts";
 
-it("accepts the measured Codex 0.180.0 release and its server's suffixes, while refusing newer releases", () => {
+it("accepts measured Codex 0.180.0 suffixes while refusing newer releases (#9042)", () => {
   fc.assert(fc.property(fc.nat({ max: 10_000 }), (suffix) => {
     for (const version of ["0.180.0", `0.180.0-alpha.${suffix}`, `0.180.0+vendor.${suffix}`]) {
       expect(supportsCodexServer(version)).toBe(true);
