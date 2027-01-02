@@ -96,8 +96,8 @@ const named = (pane: number, name: string): string => `${"─".repeat(pane - Bun
 
 test("an approval keeps its choices and countdown above divider rows and a named session footer (#9015)", () => {
   const approvals = ["2.1.357-approve-ends-low.ansi", "2.1.357-approve-ends.ansi", "2.1.356-approve-bash.txt"];
-  fc.assert(fc.property(fc.constantFrom(...approvals), words, fc.integer({ min: 1, max: 3 }), fc.nat({ max: 3 }), (file, name, rules, blanks) => {
-    const screen = recorded.get(file)!, pane = Math.max(80, ...rowsOf(screen).map(width)), footer = named(pane, upTo(name, pane - 12));
+  fc.assert(fc.property(fc.constantFrom(...approvals), words, fc.integer({ min: 1, max: 3 }), fc.nat({ max: 3 }), fc.nat({ max: 120 }), (file, name, rules, blanks, wider) => {
+    const screen = recorded.get(file)!, pane = Math.max(80, ...rowsOf(screen).map(width)) + wider, footer = named(pane, upTo(name, pane - 12));
     const baseline = `${screen}\n${footer}`, divided = [screen, ...Array<string>(rules).fill("─".repeat(pane)), ...Array<string>(blanks).fill(""), footer].join("\n");
     const asked = claude.question!(baseline) || null;
     expect(asked?.options[0]?.label).toMatch(/^Yes\b/);
@@ -107,7 +107,7 @@ test("an approval keeps its choices and countdown above divider rows and a named
     // Once a real message box follows it, these are an old dialog's words.
     const closed = `${divided}\n${"─".repeat(pane)}\n❯ \n${"─".repeat(pane)}\n  ? for shortcuts\n`;
     expect(claude.question!(closed)).toBeNull();
-  }), { examples: [["2.1.357-approve-ends-low.ansi", "named session", 1, 0]] });
+  }), { examples: [["2.1.357-approve-ends-low.ansi", "named session", 1, 0, 0], ["2.1.357-approve-ends.ansi", "named session", 1, 0, 90]] });
 });
 
 /**
