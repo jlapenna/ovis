@@ -80,7 +80,7 @@ curl -fsSL https://ovis.sh/install.sh | sh
 
 It does, in order, only what is not done yet:
 
-- **The runtime.** Where herdr (its program, its config or its socket) or an earlier Ovis plugin is on the PC, Ovis runs on [herdr](https://github.com/herdrdev/herdr) 0.9.3+, installed when it is missing, for your user only and without sudo, into `~/.local/bin`. On a fresh PC with neither, it runs on herdr-core instead: the one already there (the Herdr app's included; the Herdr app with no herdr-core answering takes herdr and never makes it download one), or herdr-core 0.1.23 installed into `~/.local/bin` (checked against a pinned checksum, no sudo), started at login by a user service (or once, with `--no-service`), with no herdr plugin. On supported releases its first start has the server save herdr-core as **Settings > Runtime**'s choice, so the PC stays on it when herdr shows up later; **Settings > Runtime** shows which one runs and changes it.
+- **The runtime.** Where herdr (its program, its config or its socket) or an earlier Ovis plugin is on the PC, Ovis runs on [herdr](https://github.com/herdrdev/herdr) 0.9.3+, installed when it is missing, for your user only and without sudo, into `~/.local/bin`. On a fresh PC with neither, it runs on herdr-core instead: the one already there (the Herdr app's included; the Herdr app with no herdr-core answering takes herdr and never makes it download one), or herdr-core 0.1.23 installed into `~/.local/bin` (checked against a pinned checksum, no sudo), started at login by a user service (or once, with `--no-service`), with no herdr plugin. On supported releases its first start has the server save herdr-core as **Settings > About > Runtime**'s choice, so the PC stays on it when herdr shows up later; **Settings > About > Runtime** shows which one runs and changes it.
 - **The app**: the latest release's compiled server, in `~/.local/share/ovis`, taken only once the release's signature and checksums verify. It needs no Bun or Node. On herdr, the installer links it into herdr, which starts it along with itself, on `127.0.0.1:7317`, following the socket of the current herdr session. Terminals run on the Rust PTY host each release ships; where it cannot run, panes are mirrored, and the server's log says why. `OVIS_REF=<branch>` or `OVIS_FROM_SOURCE=1` installs from source instead, with Bun (into `~/.bun`).
 - **herdr, running.** When herdr is not running, the installer starts its server headless, and the app with it, and sets up what starts herdr again: on a Linux PC used without a desktop, the user service `ovis-herdr` (`systemctl --user`), where lingering is on or can be turned on without a password, so herdr starts at boot and runs after you log out; on a Mac, the `sh.ovis.herdr-server` LaunchAgent, at login. Elsewhere (no lingering, a Linux desktop, no service manager, or `--no-service` / `OVIS_NO_SERVICE=1`), it starts herdr once, sets up nothing, and its last lines say what starts herdr after a restart. The service never stops herdr, and terminals herdr opens get its environment: your PATH as the installer saw it, not what your login profile exports. A herdr that already runs is left as it is. The [Uninstall](#uninstall) steps remove the service.
 - **The phone address.** When Tailscale runs on this PC, it serves the app to your tailnet (`tailscale serve`, see [On your phone](#on-your-phone)), tells you the command that undoes it, and prints the address as a QR code. Without Tailscale, it says what to set up.
@@ -120,7 +120,7 @@ how many are still working or waiting for you.
 
 **The phone address, again:** run the one-line installer again. On a PC where the app is installed it installs nothing and prints the address and its QR code, serving the app to your tailnet first if nothing does yet. From a checkout, `bun apps/cli/plugin.ts phone` does the same.
 
-**The `ovis` command:** the installer puts it in `~/.local/bin` (on Windows, `install.ps1` puts `ovis.cmd` on your PATH). Where herdr installed Ovis as its plugin, **Settings → Runtime** puts it there as it moves or switches the PC to herdr-core; where it cannot, or cannot read the PATH of your login and interactive shells to look for an `ovis` of your own, the move goes on without it and the server's log says why. It runs the installed Ovis's own command line, so it keeps working after an update or a reinstall. An `ovis` of your own already on your PATH is left as it is, and the installer (or, for a move, the server's log) says so. From a checkout, run `bun apps/cli/plugin.ts <command>` instead.
+**The `ovis` command:** the installer puts it in `~/.local/bin` (on Windows, `install.ps1` puts `ovis.cmd` on your PATH). Where herdr installed Ovis as its plugin, **Settings → About → Runtime** puts it there as it moves or switches the PC to herdr-core; where it cannot, or cannot read the PATH of your login and interactive shells to look for an `ovis` of your own, the move goes on without it and the server's log says why. It runs the installed Ovis's own command line, so it keeps working after an update or a reinstall. An `ovis` of your own already on your PATH is left as it is, and the installer (or, for a move, the server's log) says so. From a checkout, run `bun apps/cli/plugin.ts <command>` instead.
 
 ```bash
 ovis           # the same as ovis status
@@ -327,7 +327,7 @@ once, when that work's turn ends.
   agents and grouping workspaces marked `role=background`. The selected workspace and workspaces
   waiting for your response stay in the main list.
 - Under **More settings**, **Chat → Collapse work** can leave steps visible, group commands or include
-  progress messages after a turn ends. **Files → Web links** chooses where local web pages open.
+  progress messages after a turn ends. **Settings → Browser → Open links in** chooses where links to local web pages open.
 
 ### Send a follow-up
 
@@ -392,6 +392,10 @@ of Ovis keeps its size. What you typed in the page stays, and the choice holds f
 
 With a PC that runs an older Ovis, a press still takes the page over, and **Give back** hands it to the agent.
 
+**Settings → Browser → Agents use the browser** turns this off for every agent of the PC, in Ovis's browser and in your own. None opens a page then either; you still can.
+An agent that has a page then stops at once, and the page stays open for you. A tool that an agent brings itself, such as
+Claude in Chrome, is not Ovis's to stop.
+
 ### An agent in your own Chrome or Aside
 
 In the new screens an agent can work in your own Chrome, or on a Mac in [Aside](https://aside.com), with the sites
@@ -399,7 +403,7 @@ you are signed in to. What is said of Chrome here is so of Aside too. That Chrom
 is on this PC, or on another computer that this PC reaches over SSH without a password. Each of them has to
 be a Mac or run Linux.
 
-1. Open **Settings → Browser → My browsers**, press **Connect**, and choose the browser and the computer. Ovis puts nothing on it.
+1. Open **Settings → Browser**, press **Connect** beside **My browser**, and choose the browser and the computer. Ovis puts nothing on it.
 2. The Chrome there shows its store: add **Playwright Extension**, by Microsoft. In Aside an ad for Chrome
    may cover the button **Add to Aside**: dismiss that first. Choose no tab in the window that opens next, and
    press **Allow** in it.
@@ -407,7 +411,7 @@ be a Mac or run Linux.
    itself, where a task needs your sign-ins. Ovis asks once for each conversation, or
    once for each turn where it cannot tell the agent's conversations apart. After a restart of Ovis it asks
    once more. Answer **Yes, always** and no agent asks for that browser again, also after a restart: turn on
-   **Ask me before a chat uses it** under **My browsers** to be asked again.
+   **Ask me before a chat uses it** in the **⋯** menu of that browser there to be asked again.
 
 The agent gets only the tabs that Ovis opened for it, in a window of their own: no cookies and no files. Where your
 Chrome is connected by Ovis's own extension, it also hears the titles and addresses of your open tabs, and can work
@@ -857,7 +861,7 @@ runtime apart from herdr's TUI server. Ovis can show those terminals instead of 
 PC's panes are then the app's. One server serves one runtime, chosen as it starts:
 
 1. `OVIS_RUNTIME` (`herdr` or `herdr-core`) in the server's environment, when it is set;
-2. else the choice made in **Settings → Runtime** (saved as `runtime-<port>.json` in the state folder);
+2. else the choice made in **Settings → About → Runtime** (saved as `runtime-<port>.json` in the state folder);
    On a PC the one-line installer sets up on herdr-core, its own first start has the server save
    herdr-core here (`OVIS_FIRST_RUNTIME`, supported releases), so that PC stays on it when a herdr trace
    appears later;
@@ -879,7 +883,7 @@ Windows, only from inside your profile folder). When nothing is found, the error
 passed over and why: set `OVIS_HC_BIN` to the `hc` you trust, or, for an installer-made
 `~/.local/bin` that is group-writable, run `chmod g-w ~/.local/bin`.
 
-**Settings → Runtime** says which runtime this PC serves and, when the PC has the other one too,
+**Settings → About → Runtime** says which runtime this PC serves and, when the PC has the other one too,
 offers **Use this**, then **Switch and restart**, which saves the choice and restarts Ovis on it. Text left unsent in one
 runtime's panes waits in **Recover unsent text**. A start that fails on the chosen runtime goes back
 to the previous one. Only a device that drives this PC can switch, and only under Ovis's own
@@ -888,7 +892,7 @@ the automatic choice stays on herdr.
 See [what moves to herdr-core](runtime-move.md) before choosing a runtime.
 
 **Moving everything to herdr-core.** On a Linux or macOS PC where Ovis serves herdr's TUI through
-its own launcher and no Herdr app is installed, **Settings → Runtime** offers **Move everything to
+its own launcher and no Herdr app is installed, **Settings → About → Runtime** offers **Move everything to
 herdr-core**. It shows its plan first, then rebuilds every workspace, tab, split and pane name on
 herdr-core. Check which agents can resume and confirm any fresh starts. Shells open in the same
 folder when it still exists. The move waits while an agent works or a shell runs a command.

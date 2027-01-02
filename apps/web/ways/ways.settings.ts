@@ -198,7 +198,9 @@ export const SETTINGS_WAYS: Ways = {
     for (const [pick, mode] of [["Commands only", "commands"], ["Off", "off"], ["Commands & updates", "updates"]] as const) {
       await open("/settings/chat");
       await radio(page, "Collapse work", pick).click();
-      await radio(page, "Web links", mode === "off" ? "In Ovis" : "In a new tab").click();
+      await open("/settings/browser");
+      await sheet(page).getByRole("combobox", { name: "Open links in" }).click();
+      await page.getByRole("option", { name: mode === "off" ? "Ovis" : "A new tab", exact: true }).click();
       await open("/pane/pay/chat");
       const log = page.getByRole("log"), local = log.getByRole("link", { name: "Local" });
       await see(local);

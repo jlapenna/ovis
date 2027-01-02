@@ -78,7 +78,10 @@ async function control(route: RouteRequest, controls: BrowserControls, id: strin
       // picture out for one; a window that does so numbers its request
       const agent = agentCaller(route), bare = url.searchParams.get("frame") === "0";
       const watches = permissions.readOnly || url.searchParams.has("watches") || (bare && !agent && !request.headers.has("x-request-id"));
+      // where no agent may use a browser it is told of no page either, also one that has waited for this since before
+      if (agent) controls.agentsMay();
       const state = await controls.state(id, seq, request.signal, agent || watches, key);
+      if (agent) controls.agentsMay();
       if (watches || bare) state.frame = null;
       if (watches) for (const its of ["dialog", "file"] as const) delete state.control?.[its];
       return jsonResponse(state satisfies ControlState, 200, NO_STORE);
@@ -152,6 +155,7 @@ async function answer(route: RouteRequest, panels: BrowserPanels, controls: Brow
       || (body["profile"] !== undefined && typeof body["profile"] !== "string") || (body["placement"] !== undefined && body["placement"] !== "pane")) {
       return fail("invalid_body", "Expected { pane_id, url } and, optionally, machine_id, profile and placement", 400);
     }
+    if (agentCaller(route)) controls?.agentsMay();
     const panel = await panels.open({
       machineId: body["machine_id"] ?? LOCAL_MACHINE, paneId: body["pane_id"], url: body["url"], profile: body["profile"], placement: body["placement"],
       // an SDK of before names no pane of its own: the page stands beside it then, unless it asked for another place

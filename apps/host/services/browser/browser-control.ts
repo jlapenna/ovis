@@ -293,6 +293,7 @@ export class BrowserControls implements PanelPages {
    */
   async start(panelId: string, paneId: string, { fresh = false, own = false, tab }: { fresh?: boolean; own?: boolean | OwnBrowserId; tab?: string | undefined } = {}, gone?: AbortSignal): Promise<ControlStarted> {
     if (this.options.panels.get(panelId).machine_id !== LOCAL_MACHINE) throw new BrowserPanelRefused("browser_control_unavailable");
+    this.agentsMay();
     // one that waits for the person's word is refused at once, and not kept for when they give that
     if (this.waitsForThem(panelId)) throw new BrowserPanelRefused("browser_control_paused");
     // of several that ask for one of the server before this one at a time each goes on in it, and the last has it
@@ -306,6 +307,7 @@ export class BrowserControls implements PanelPages {
     if (asks && !chromes) throw new BrowserPanelRefused("browser_own_unsupported");
     const chrome = asks ? await chromes!.lets(pane, this.options.panels.get(panelId).url, gone, typeof own === "string" ? own : undefined, tab === undefined ? before?.own : undefined) : undefined;
     if (this.stopped || gone?.aborted) throw new BrowserPanelRefused("browser_control_unavailable");
+    this.agentsMay();
     // read again after the wait for the roster and for the person: the panel may be gone by now
     const panel = this.options.panels.get(panelId);
     const held = this.free(panelId, pane);
@@ -330,6 +332,9 @@ export class BrowserControls implements PanelPages {
       this.end(control);
       throw new BrowserPanelRefused("browser_own_paused");
     }
+    // or let no agent any more
+    if (this.options.agentsMay?.() === false) this.end(control);
+    this.agentsMay();
     let kept = false;
     await this.turn(control, async () => {
       const stop = new AbortController(), act = control.going = control.acts.begins("navigate");
@@ -359,11 +364,13 @@ export class BrowserControls implements PanelPages {
 
   /** Which tabs the person has open in their own browser themselves, once they have let that agent in there. */
   async tabs(paneId: string, own: true | OwnBrowserId = true, gone?: AbortSignal): Promise<OpenTab[]> {
+    this.agentsMay();
     const pane = await this.pane(paneId, true), { own: chromes } = this.options;
     if (!chromes) throw new BrowserPanelRefused("browser_own_unsupported");
     const id = await chromes.lets(pane, null, gone, own === true ? undefined : own), open = await chromes.tabs(id);
     // their yes may be over by now, or another conversation be there
     if (!await chromes.stays(id, terminalOf(pane.agent), () => this.pane(paneId, true), gone)) throw new BrowserPanelRefused("browser_own_asked");
+    this.agentsMay();
     return open;
   }
 
@@ -434,6 +441,7 @@ export class BrowserControls implements PanelPages {
 
   private async started(control: Control, key: string): Promise<ControlStarted> {
     const lets = await this.isLet(control);
+    this.agentsMay();
     if (control.ended) throw this.endedControl(control);
     if (!isKeyOf(control, key)) throw this.ended(control.panelId);
     if (this.ownOf(control)?.paused) throw new BrowserPanelRefused("browser_own_paused");
@@ -714,8 +722,17 @@ export class BrowserControls implements PanelPages {
     this.changed(id);
   }
 
+  /** Throws while the person lets no agent use a browser. */
+  agentsMay(): void { if (this.options.agentsMay?.() === false) throw new BrowserPanelRefused("browser_agents_off"); }
+
+  /** They let none any more: every key is over, with what is under way. The pages stay open, and are no other conversation's than before. */
+  agentsOff(): void {
+    for (const control of [...this.controls.values()]) if (control.keyHash !== null) { this.unkey(control); this.changed(control.panelId); }
+  }
+
   /** The control `key` drives; refused when no control is left, or the key is another's. */
   private keyed(panelId: string, key: string): Control {
+    this.agentsMay();
     const control = this.controls.get(panelId);
     if (control === undefined || control.keyHash === null) throw this.ended(panelId);
     if (!isKeyOf(control, key)) throw new BrowserPanelRefused("browser_control_not_yours");
@@ -728,6 +745,7 @@ export class BrowserControls implements PanelPages {
    * lapsed, and so does one whose key is the control's no more.
    */
   private agentTurn(control: Control, admitted: Admitted = control): ControlledPage {
+    this.agentsMay();
     this.turns.lapse(control);
     if (control.ended || control.page === null || control.keyHash !== admitted.keyHash) throw this.endedControl(control);
     if (control.holder === "person") throw new BrowserPanelRefused("browser_control_paused");
