@@ -94,7 +94,7 @@ const recorded = new Map(recordings().filter(({ agent, file }) => agent.id === "
 /** Under a dialog stands the lower rule of the line for messages where a session has a name. */
 const named = (pane: number, name: string): string => `${"─".repeat(pane - Bun.stringWidth(name) - 3)} ${name} ─`;
 
-test("an approval keeps its choices and countdown above divider rows and a named session footer", () => {
+test("an approval keeps its choices and countdown above divider rows and a named session footer (#9015)", () => {
   const approvals = ["2.1.357-approve-ends-low.ansi", "2.1.357-approve-ends.ansi", "2.1.356-approve-bash.txt"];
   fc.assert(fc.property(fc.constantFrom(...approvals), words, fc.integer({ min: 1, max: 3 }), fc.nat({ max: 3 }), (file, name, rules, blanks) => {
     const screen = recorded.get(file)!, pane = Math.max(80, ...rowsOf(screen).map(width)), footer = named(pane, upTo(name, pane - 12));
