@@ -81,6 +81,12 @@ function bottomOf(screen: Screen) {
   // of a dialog higher than the pane Claude draws the lower part, or leaves out some of the answers, and says so
   const left = all.map((line) => /^ *(↑ \d+ more lines?)?(?: · )?(\+\d+ (?:more options?|.*…))?$/.exec(line)), drawn = all.map((line, at) => left[at] ? "" : line);
   const low = left.some((one) => one?.[1]);
+  // A named session can leave plain divider rows above its footer. They are
+  // below the dialog's keys, rather than the opening of another dialog.
+  const footer = drawn.findLastIndex(Boolean);
+  if (/^─{2,} .*─$/.test(drawn[footer] ?? "")) {
+    for (let row = footer - 1; row >= 0 && (!drawn[row] || /^─{8,}$/.test(drawn[row]!)); row--) drawn[row] = "";
+  }
   const rule = low ? -1 : drawn.findLastIndex((line) => openingRule(line) !== null);
   if (rule < 0 && !low) return null;
   const width = rule < 0 ? Math.max(...drawn.map((line) => Bun.stringWidth(line))) : openingRule(drawn[rule]!)!;
